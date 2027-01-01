@@ -29,6 +29,20 @@ pub fn escape(text: String) -> String {
     return replace(safe, "'", "&#39;");
 }
 
+/// The first characters of a text.
+pub fn start_of(text: String, most: Int) -> String {
+    return substr(text, 0, min(most, len(text)));
+}
+
+/// The network of an address: one person has many IPv6 addresses, which start alike.
+pub fn network(address: String) -> String {
+    if !contains(address, ":") {
+        return address;
+    }
+    let parts = split(address, ":");
+    return join(slice(parts, 0, min(4, len(parts))), ":");
+}
+
 /// What is before the first `mark`, and what is after; `None` without a mark.
 pub fn cut(text: String, mark: String) -> Option<(String, String)> {
     let at = find(text, mark);
@@ -60,6 +74,7 @@ pub fn request(
         headers: headers,
         body: body,
         params: {},
+        address: "",
         user: None,
         app: app,
     };

@@ -1,0 +1,71 @@
+//! Who did what in the panel, and who tried to enter.
+
+import lib;
+import models;
+import web;
+
+/// Lines are added to this file, one JSON object each; a full one becomes `_log.old.jsonl`.
+const LARGEST: Int = 1_000_000;
+
+pub struct Event {
+    time: Int,
+    user: String,
+    address: String,
+    action: String,
+    what: String,
+}
+
+fn file(app: lib::App) -> String {
+    return path_join(app.data, "_log.jsonl");
+}
+
+fn old_file(app: lib::App) -> String {
+    return path_join(app.data, "_log.old.jsonl");
+}
+
+/// Keeps an event. `user` is who did it, or the name that somebody tried.
+pub fn write(request: lib::Request, user: String, action: String, what: String) -> Result<Unit, String> {
+    let app = request.app;
+    create_dir(app.data)?;
+    let path = file(app);
+    if file_exists(path) && file_size(path)? > LARGEST {
+        rename(path, old_file(app))?;
+    }
+    let line = json_text(Json::Object({
+        "time": Json::Int(now()),
+        // somebody can try a name as long as a book
+        "user": Json::Text(web::start_of(user, 100)),
+        "address": Json::Text(request.address),
+        "action": Json::Text(action),
+        "what": Json::Text(web::start_of(what, 300)),
+    }));
+    return append_file(path, line + "\n");
+}
+
+/// The latest events, the newest first.
+pub fn latest(app: lib::App, most: Int) -> Result<List<Event>, String> {
+    var events: List<Event> = [];
+    for path in [file(app), old_file(app)] {
+        if file_exists(path) && len(events) < most {
+            for line in reverse(split(read_file(path)?, "\n")) {
+                if len(events) >= most {
+                    break;
+                }
+                // a power cut can leave half a line
+                match json_parse(line) {
+                    Ok(j) => {
+                        push(events, Event {
+                            time: json_int(j, "time")?,
+                            user: json_string(j, "user")?,
+                            address: json_string(j, "address")?,
+                            action: json_string(j, "action")?,
+                            what: json_string(j, "what")?,
+                        });
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+    }
+    return Ok(events);
+}

@@ -149,10 +149,25 @@ pub fn answer(app: lib::App, request: lib::Request) -> lib::Response {
         let title = say(app, "Page introuvable", "Page not found");
         response = page(app, 404, title, request.path);
     }
-    if !contains(response.headers, "X-Content-Type-Options") {
-        response.headers["X-Content-Type-Options"] = "nosniff";
+    return guarded(app, response);
+}
+
+/// The rules that a browser follows to protect the visitor, unless the page has its own.
+fn guarded(app: lib::App, response: lib::Response) -> lib::Response {
+    var all = response.headers;
+    let rules = {
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "Content-Security-Policy": app.policy,
+    };
+    for name in keys(rules) {
+        if !contains(all, name) && rules[name] != "" {
+            all[name] = rules[name];
+        }
     }
-    return response;
+    var safe = response;
+    safe.headers = all;
+    return safe;
 }
 
 fn failed(app: lib::App, request: lib::Request, why: String) -> lib::Response {
@@ -165,7 +180,30 @@ fn failed(app: lib::App, request: lib::Request, why: String) -> lib::Response {
     return page(app, 500, say(app, "Erreur", "Error"), text);
 }
 
-async fn serve(app: lib::App, visitor: Connection) {
+/// Who sent a request: the other end, or who the server in front of this one names. It
+/// adds its own word at the end, after what the visitor may have invented.
+fn visitor_of(app: lib::App, from: String, headers: Map<String, String>) -> String {
+    let named = split(web::value(headers, "x-forwarded-for"), ",");
+    let last = trim(named[len(named) - 1]);
+    if app.proxied && last != "" {
+        return web::start_of(last, 60);
+    }
+    return from;
+}
+
+/// Too many requests: a short answer, without the work of a page.
+async fn refuse(app: lib::App, visitor: Connection) {
+    set_timeout(visitor, 2000);
+    match await http_read(visitor) {
+        Ok(_) => {
+            let text = say(app, "Trop de demandes : attendez une minute.", "Too many requests: wait a minute.");
+            let _ = await http_reply(visitor, 429, { "Retry-After": "60" }, text);
+        }
+        Err(_) => { close(visitor); }
+    }
+}
+
+async fn serve(app: lib::App, visitor: Connection, from: String) {
     let start = clock();
     match await http_read(visitor) {
         Ok((method, path, query, headers, body)) => {
@@ -173,7 +211,9 @@ async fn serve(app: lib::App, visitor: Connection) {
                 "" => path,
                 _ => path + "?" + query,
             };
-            let response = answer(app, web::request(app, method, address, headers, body));
+            var request = web::request(app, method, address, headers, body);
+            request.address = visitor_of(app, from, headers);
+            let response = answer(app, request);
             var sent = false;
             var status = response.status;
             if response.file != "" {
@@ -250,11 +290,32 @@ pub fn start(app: lib::App, port: Int) {
 
 fn listen(app: lib::App, listener: Listener, host: String) {
     print("{app.name} : http://{host}:{local_port(listener)}");
+    // requests of each network since the start of this minute
+    var counts: Map<String, Int> = {};
+    var minute = clock() / 60_000;
     loop {
         match await tcp_accept(listener) {
             Ok(visitor) => {
+                let from = remote_address(visitor);
+                let network = web::network(from);
+                if clock() / 60_000 != minute {
+                    minute = clock() / 60_000;
+                    counts = {};
+                }
+                let count = 1 + match contains(counts, network) {
+                    true => counts[network],
+                    false => 0,
+                };
+                counts[network] = count;
+                let limited = app.limit > 0 && !app.proxied;
                 // not awaited: the next visitor does not wait for this one
-                let _ = serve(app, visitor);
+                if limited && count > app.limit * 2 {
+                    close(visitor);
+                } else if limited && count > app.limit {
+                    let _ = refuse(app, visitor);
+                } else {
+                    let _ = serve(app, visitor, from);
+                }
             }
             Err(why) => {
                 print(why);

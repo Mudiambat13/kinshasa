@@ -112,12 +112,19 @@ pub struct Record {
 }
 
 impl Record {
+    /// The value of a field. A name that the model does not have is a mistake of the
+    /// program, which must not look like an empty field.
+    fn value(self, name: String) -> Json {
+        let known: Result<Json, String> = match contains(self.values, name) {
+            true => Ok(self.values[name]),
+            false => Err("there is no field `{name}`; there are {join(keys(self.values), ", ")}"),
+        };
+        return unwrap(known);
+    }
+
     /// The value of a field as people read it; `""` if it has none.
     pub fn text(self, name: String) -> String {
-        if !contains(self.values, name) {
-            return "";
-        }
-        return match self.values[name] {
+        return match self.value(name) {
             Json::Null => "",
             Json::Text(t) => t,
             Json::Bool(b) => to_string(b),
@@ -129,21 +136,15 @@ impl Record {
 
     /// A whole number, or the number of a linked record; 0 if it has none.
     pub fn number(self, name: String) -> Int {
-        if !contains(self.values, name) {
-            return 0;
-        }
-        return unwrap_or(json_int(self.values[name], ""), 0);
+        return unwrap_or(json_int(self.value(name), ""), 0);
     }
 
     pub fn decimal(self, name: String) -> Float {
-        if !contains(self.values, name) {
-            return 0.0;
-        }
-        return unwrap_or(json_float(self.values[name], ""), 0.0);
+        return unwrap_or(json_float(self.value(name), ""), 0.0);
     }
 
     pub fn yes(self, name: String) -> Bool {
-        return contains(self.values, name) && self.values[name] == Json::Bool(true);
+        return self.value(name) == Json::Bool(true);
     }
 
     /// For a template, or for another program. `id` is there too.
@@ -219,6 +220,23 @@ impl Database {
         return Ok(path_join(self.folder, self.model(model)?.name + ".json"));
     }
 
+    /// What a model keeps. A field added to the model since then is empty.
+    fn read(self, model: String) -> Result<Table, String> {
+        let fields = self.model(model)?.fields;
+        var table = read_table(self.path(model)?)?;
+        for i in 0..len(table.records) {
+            for f in fields {
+                if !contains(table.records[i].values, f.name) {
+                    table.records[i].values[f.name] = match f.kind {
+                        Kind::YesNo => Json::Bool(false),
+                        _ => Json::Null,
+                    };
+                }
+            }
+        }
+        return Ok(table);
+    }
+
     fn write(self, model: String, table: Table) -> Result<Unit, String> {
         create_dir(self.folder)?;
         let all = Json::Object({ "next": Json::Int(table.next), "records": list(table.records) });
@@ -227,7 +245,7 @@ impl Database {
 
     /// Every record, the oldest first.
     pub fn all(self, model: String) -> Result<List<Record>, String> {
-        return Ok(read_table(self.path(model)?)?.records);
+        return Ok(self.read(model)?.records);
     }
 
     pub fn find(self, model: String, id: Int) -> Result<Option<Record>, String> {
@@ -242,7 +260,7 @@ impl Database {
     /// Keeps a new record. The `Err` says what is wrong with the values.
     pub fn add(self, model: String, values: Map<String, Json>) -> Result<Record, String> {
         let good = self.complete(model, values)?;
-        var table = read_table(self.path(model)?)?;
+        var table = self.read(model)?;
         let record = Record { id: table.next, values: good };
         table.records = web::with(table.records, record);
         table.next += 1;
@@ -252,7 +270,7 @@ impl Database {
 
     /// Changes the fields that `values` has; the others stay.
     pub fn change(self, model: String, id: Int, values: Map<String, Json>) -> Result<Record, String> {
-        var table = read_table(self.path(model)?)?;
+        var table = self.read(model)?;
         for i in 0..len(table.records) {
             if table.records[i].id == id {
                 var all = table.records[i].values;
@@ -283,7 +301,7 @@ impl Database {
                 }
             }
         }
-        var table = read_table(self.path(model)?)?;
+        var table = self.read(model)?;
         table.records = filter(table.records, |r| r.id != id);
         return self.write(model, table);
     }

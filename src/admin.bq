@@ -1,6 +1,7 @@
 //! The administration panel: everything that the models keep, and who can enter.
 
 import accounts;
+import journal;
 import lib;
 import models;
 import web;
@@ -36,7 +37,8 @@ table {{ border-collapse: collapse; width: 100% }}
 th, td {{ text-align: left; padding: .6rem .9rem; border-bottom: 1px solid var(--line) }}
 th {{ color: var(--soft); font-size: .85rem }}
 tr:last-child td {{ border-bottom: 0 }}
-form.card {{ max-width: 38rem }}
+form.card {{ max-width: 38rem; margin-bottom: 1.5rem }}
+fieldset {{ border: 0; margin: 0; padding: 0 }}
 label {{ display: block; margin: 0 0 1rem; font-weight: 600 }}
 label.tick {{ display: flex; gap: .5rem; align-items: center }}
 input, select, textarea {{ display: block; width: 100%; font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--line); border-radius: .4rem; padding: .5rem .6rem; margin-top: .25rem; font-weight: 400 }}
@@ -64,8 +66,8 @@ fn page(request: lib::Request, title: String, content: String) -> Result<lib::Re
     let menu = match request.user {
         Some(u) => """
         <a href="/">{say(app, "Voir le site", "See the site")}</a>
-        <a href="/admin/users">{say(app, "Comptes", "Accounts")}</a>
-        <span>{web::escape(u.name)}</span>
+        {admin_menu(app, u)}
+        <a href="/admin/password">{web::escape(u.name)}</a>
         <form method="post" action="/admin/logout"><button>{say(app, "Sortir", "Log out")}</button></form>
         """,
         None => "",
@@ -93,6 +95,16 @@ fn page(request: lib::Request, title: String, content: String) -> Result<lib::Re
     </html>
     """;
     return Ok(private(unwrap(lib::html(body))));
+}
+
+fn admin_menu(app: lib::App, user: accounts::User) -> String {
+    if !user.admin {
+        return "";
+    }
+    return """
+    <a href="/admin/users">{say(app, "Comptes", "Accounts")}</a>
+    <a href="/admin/log">{say(app, "Journal", "Log")}</a>
+    """;
 }
 
 /// Neither kept by a browser nor shown inside another site.
@@ -125,38 +137,73 @@ pub fn answer(request: lib::Request) -> Result<lib::Response, String> {
     if request.path == "/admin/login" {
         return login(request, sent);
     }
-    let allowed = match request.user {
-        Some(u) => u.admin,
-        None => false,
-    };
-    if !allowed {
-        return go("/admin/login");
+    match request.user {
+        Some(u) => {
+            if u.can_enter() {
+                return inside(request, u, sent);
+            }
+        }
+        None => {}
     }
+    return go("/admin/login");
+}
+
+/// A page that exists, but not for this person.
+fn forbidden(request: lib::Request) -> Result<lib::Response, String> {
+    let title = say(request.app, "Accès refusé", "Access denied");
+    let text = say(
+        request.app,
+        "Votre compte ne permet pas cela. Demandez à un administrateur.",
+        "Your account does not allow this. Ask an administrator.",
+    );
+    return Ok(page(request, title, "<h1>{title}</h1>\n<p>{text}</p>")?.with_status(403));
+}
+
+fn inside(request: lib::Request, user: accounts::User, sent: Bool) -> Result<lib::Response, String> {
     let parts = split(request.path, "/");
     // "/admin/a/b" gives "", "admin", "a", "b"
     let rest = slice(parts, 2, len(parts) - 2);
     if len(rest) == 0 {
-        return home(request);
+        return home(request, user);
     }
     if len(rest) == 1 && rest[0] == "logout" && sent {
         return request.log_out(go("/admin/login")?);
     }
-    if rest[0] == "users" {
-        return users(request, rest, sent);
+    if len(rest) == 1 && rest[0] == "password" {
+        return own_password(request, user, sent);
+    }
+    if rest[0] == "users" || rest[0] == "log" {
+        if !user.admin {
+            return forbidden(request);
+        }
+        if rest[0] == "users" {
+            return users(request, user, rest, sent);
+        }
+        if len(rest) == 1 && !sent {
+            return log(request);
+        }
     }
     if rest[0] == "data" && len(rest) >= 2 && is_ok(request.db().model(rest[1])) {
         let model = request.db().model(rest[1])?;
-        if len(rest) == 2 && !sent {
-            return records(request, model);
+        if !user.can_read(model.name) {
+            return forbidden(request);
         }
-        if len(rest) == 3 && rest[2] == "new" {
-            return edit(request, model, None, sent);
+        let can_write = user.can_write(model.name);
+        if len(rest) == 2 && !sent {
+            return records(request, model, can_write);
+        }
+        let adds = len(rest) == 3 && rest[2] == "new";
+        if !can_write && (sent || adds || len(rest) > 3) {
+            return forbidden(request);
+        }
+        if adds {
+            return edit(request, model, None, sent, can_write);
         }
         if len(rest) >= 3 && is_int(rest[2]) {
             match request.db().find(model.name, parse_int(rest[2])?)? {
                 Some(record) => {
                     if len(rest) == 3 {
-                        return edit(request, model, Some(record), sent);
+                        return edit(request, model, Some(record), sent, can_write);
                     }
                     if len(rest) == 4 && rest[3] == "delete" {
                         return delete(request, model, record, sent);
@@ -167,6 +214,15 @@ pub fn answer(request: lib::Request) -> Result<lib::Response, String> {
         }
     }
     return lib::not_found();
+}
+
+/// Keeps in the log what this person did.
+fn note_event(request: lib::Request, action: String, what: String) -> Result<Unit, String> {
+    let name = match request.user {
+        Some(u) => u.name,
+        None => "",
+    };
+    return journal::write(request, name, action, what);
 }
 
 fn login(request: lib::Request, sent: Bool) -> Result<lib::Response, String> {
@@ -206,10 +262,10 @@ fn login(request: lib::Request, sent: Bool) -> Result<lib::Response, String> {
     return page(around, "Administration", content);
 }
 
-fn home(request: lib::Request) -> Result<lib::Response, String> {
+fn home(request: lib::Request, user: accounts::User) -> Result<lib::Response, String> {
     let app = request.app;
     var cards: List<String> = [];
-    for m in app.models {
+    for m in filter(app.models, |m| user.can_read(m.name)) {
         let n = len(request.db().all(m.name)?);
         push(cards, "<a class=\"card\" href=\"/admin/data/{m.name}\"><b>{n}</b>{web::escape(m.label)}</a>");
     }
@@ -253,7 +309,7 @@ fn shown(request: lib::Request, field: models::Field, record: models::Record) ->
     return Ok(text);
 }
 
-fn records(request: lib::Request, model: models::Model) -> Result<lib::Response, String> {
+fn records(request: lib::Request, model: models::Model, can_write: Bool) -> Result<lib::Response, String> {
     let app = request.app;
     let words = to_lower(trim(web::value(request.query, "q")));
     var found: List<models::Record> = [];
@@ -294,10 +350,14 @@ fn records(request: lib::Request, model: models::Model) -> Result<lib::Response,
     }
     let label = web::escape(model.label);
     let search = say(app, "Chercher", "Search");
+    let new = match can_write {
+        true => "<a class=\"button\" href=\"/admin/data/{model.name}/new\">{say(app, "Ajouter", "Add")}</a>",
+        false => "",
+    };
     let content = """
     <div class="row"><h1>{label} <span class="soft">({len(found)})</span></h1>
     <form method="get"><input type="search" name="q" value="{web::escape(words)}" placeholder="{search}" aria-label="{search}"></form>
-    <a class="button" href="/admin/data/{model.name}/new">{say(app, "Ajouter", "Add")}</a></div>
+    {new}</div>
     {table}
     <p>{turn}</p>
     """;
@@ -363,11 +423,17 @@ fn links(request: lib::Request, other: String, common: String, value: String) ->
     return Ok("<select {common}>{join(options, "")}</select>");
 }
 
+/// The names of the fields that are not the same.
+fn changes(old: models::Record, new: models::Record) -> List<String> {
+    return filter(keys(new.values), |k| !contains(old.values, k) || old.values[k] != new.values[k]);
+}
+
 fn edit(
     request: lib::Request,
     model: models::Model,
     record: Option<models::Record>,
     sent: Bool,
+    can_write: Bool,
 ) -> Result<lib::Response, String> {
     let app = request.app;
     var problems: Map<String, String> = {};
@@ -381,7 +447,14 @@ fn edit(
                 None => request.db().add(model.name, values),
             };
             match done {
-                Ok(_) => { return go("/admin/data/{model.name}"); }
+                Ok(r) => {
+                    let (action, changed) = match record {
+                        Some(old) => ("changed", " ({join(changes(old, r), ", ")})"),
+                        None => ("added", ""),
+                    };
+                    note_event(request, action, "{model.label} n° {r.id} {title_of(model, r)}{changed}")?;
+                    return go("/admin/data/{model.name}");
+                }
                 Err(why) => { message = why; }
             }
         } else {
@@ -404,13 +477,18 @@ fn edit(
         ),
         None => (say(app, "Ajouter", "Add"), ""),
     };
+    let (start, end) = match can_write {
+        true => ("<fieldset>", "</fieldset><button>{say(app, "Enregistrer", "Save")}</button>{more}"),
+        false => ("<fieldset disabled>", "</fieldset>"),
+    };
     let content = """
     <p><a href="/admin/data/{model.name}">← {web::escape(model.label)}</a></p>
     <h1>{web::escape(title)}</h1>
     {note(message)}
     <form class="card" method="post">
+    {start}
     {join(inputs, "\n")}
-    <button>{say(app, "Enregistrer", "Save")}</button>{more}
+    {end}
     </form>
     """;
     return page(request, title, content);
@@ -426,7 +504,10 @@ fn delete(
     var message = "";
     if sent {
         match request.db().remove(model.name, record.id) {
-            Ok(_) => { return go("/admin/data/{model.name}"); }
+            Ok(_) => {
+                note_event(request, "deleted", "{model.label} n° {record.id} {title_of(model, record)}")?;
+                return go("/admin/data/{model.name}");
+            }
             Err(why) => { message = why; }
         }
     }
@@ -444,52 +525,111 @@ fn delete(
     return page(request, title, content);
 }
 
-fn users(request: lib::Request, rest: List<String>, sent: Bool) -> Result<lib::Response, String> {
+/// Everybody can change their own password, with the one they have.
+fn own_password(request: lib::Request, user: accounts::User, sent: Bool) -> Result<lib::Response, String> {
     let app = request.app;
+    var message = "";
+    if sent {
+        let old = web::value(request.form, "old");
+        let new = web::value(request.form, "password");
+        if is_none(accounts::verify(request, user.name, old)?) {
+            message = say(app, "Le mot de passe actuel ne convient pas.", "The current password is wrong.");
+        } else {
+            match accounts::set_password(app, user.name, new) {
+                Ok(_) => {
+                    note_event(request, "password", user.name)?;
+                    // every session has ended, this one too
+                    return go("/admin/login");
+                }
+                Err(why) => { message = why; }
+            }
+        }
+    }
+    let title = say(app, "Mon mot de passe", "My password");
+    let content = """
+    <h1>{title}</h1>
+    {note(message)}
+    <form class="card" method="post">
+    <label>{say(app, "Mot de passe actuel", "Current password")}<input type="password" name="old" autocomplete="current-password" required></label>
+    <label>{say(app, "Nouveau mot de passe", "New password")}<input type="password" name="password" minlength="{accounts::SHORTEST}" autocomplete="new-password" required></label>
+    <button>{say(app, "Changer", "Change")}</button>
+    </form>
+    """;
+    return page(request, title, content);
+}
+
+/// What an account can do, in words.
+fn role(app: lib::App, user: accounts::User) -> String {
+    if user.admin {
+        return say(app, "administrateur", "administrator");
+    }
+    let some = filter(app.models, |m| user.can_read(m.name));
+    if len(some) == 0 {
+        return say(app, "membre du site", "member of the site");
+    }
+    return join(map(some, |m| match user.can_write(m.name) {
+        true => m.label,
+        false => "{m.label} ({say(app, "lecture", "read")})",
+    }), ", ");
+}
+
+fn users(
+    request: lib::Request,
+    me: accounts::User,
+    rest: List<String>,
+    sent: Bool,
+) -> Result<lib::Response, String> {
+    let app = request.app;
+    let action = match len(rest) {
+        2 => rest[1],
+        _ => "",
+    };
     var message = "";
     if sent {
         let name = request.field("name");
         let password = web::value(request.form, "password");
-        let action = match len(rest) {
-            2 => rest[1],
-            _ => "",
-        };
-        let itself = match request.user {
-            Some(u) => u.name == name,
-            None => false,
-        };
-        if action == "delete" && itself {
-            message = say(app, "Vous ne pouvez pas supprimer votre propre compte.", "You cannot delete your own account.");
-        } else {
-            let done = match action {
-                "add" => accounts::create(app, name, password, request.field("admin") != ""),
-                "password" => accounts::set_password(app, name, password),
-                "delete" => accounts::remove_user(app, name),
-                _ => Err(say(app, "action inconnue", "unknown action")),
-            };
-            match done {
-                Ok(_) => { return go("/admin/users"); }
-                Err(why) => { message = why; }
+        let mine = name == me.name;
+        var rights: Map<String, String> = {};
+        for m in app.models {
+            let right = request.field("right_" + m.name);
+            if right != "" {
+                rights[m.name] = right;
             }
         }
+        let admin = request.field("admin") != "";
+        let done = match (action, mine) {
+            ("add", _) => accounts::create(app, name, password, admin),
+            ("password", _) => accounts::set_password(app, name, password),
+            (_, true) => Err(say(app, "Vous ne pouvez pas faire cela à votre propre compte.", "You cannot do this to your own account.")),
+            ("delete", _) => accounts::remove_user(app, name),
+            ("rights", _) => accounts::set_rights(app, name, admin, rights),
+            _ => Err(say(app, "action inconnue", "unknown action")),
+        };
+        match done {
+            Ok(_) => {
+                note_event(request, "account-" + action, name)?;
+                return go("/admin/users");
+            }
+            Err(why) => { message = why; }
+        }
+        if action != "add" {
+            for u in filter(accounts::users(app)?, |u| u.name == name) {
+                return account(request, u, message);
+            }
+        }
+    } else if action == "edit" {
+        let name = web::value(request.query, "name");
+        for u in filter(accounts::users(app)?, |u| u.name == name) {
+            return account(request, u, "");
+        }
+        return lib::not_found();
     } else if len(rest) != 1 {
         return lib::not_found();
     }
-    let new = say(app, "Nouveau mot de passe", "New password");
-    let change = say(app, "Changer", "Change");
-    let gone = say(app, "Supprimer", "Delete");
     var lines: List<String> = [];
     for u in accounts::users(app)? {
-        let name = web::escape(u.name);
-        let role = match u.admin {
-            true => say(app, "administrateur", "administrator"),
-            false => say(app, "membre", "member"),
-        };
-        push(lines, """
-        <tr><td>{name}</td><td>{role}</td>
-        <td><form class="row" method="post" action="/admin/users/password"><input type="hidden" name="name" value="{name}"><input type="password" name="password" minlength="{accounts::SHORTEST}" placeholder="{new}" aria-label="{new}" autocomplete="new-password" required><button>{change}</button></form></td>
-        <td><form method="post" action="/admin/users/delete"><input type="hidden" name="name" value="{name}"><button class="danger">{gone}</button></form></td></tr>
-        """);
+        let link = "/admin/users/edit?name={url_encode(u.name)}";
+        push(lines, "<tr><td><a href=\"{link}\">{web::escape(u.name)}</a></td><td>{web::escape(role(app, u))}</td></tr>");
     }
     let title = say(app, "Comptes", "Accounts");
     let content = """
@@ -500,9 +640,79 @@ fn users(request: lib::Request, rest: List<String>, sent: Bool) -> Result<lib::R
     <form class="card" method="post" action="/admin/users/add">
     <label>{say(app, "Nom", "Name")}<input name="name" autocomplete="off" required></label>
     <label>{say(app, "Mot de passe", "Password")}<input type="password" name="password" minlength="{accounts::SHORTEST}" autocomplete="new-password" required></label>
-    <label class="tick"><input type="checkbox" name="admin" value="1">{say(app, "Peut entrer dans l'administration", "Can use this panel")}</label>
+    <label class="tick"><input type="checkbox" name="admin" value="1">{say(app, "Administrateur : peut tout faire", "Administrator: can do everything")}</label>
     <button>{say(app, "Ajouter", "Add")}</button>
     </form>
     """;
     return page(request, title, content);
+}
+
+/// One account: what it can do, its password, its end.
+fn account(request: lib::Request, user: accounts::User, message: String) -> Result<lib::Response, String> {
+    let app = request.app;
+    let name = web::escape(user.name);
+    var choices: List<String> = [];
+    for m in app.models {
+        let has = web::value(user.rights, m.name);
+        let list = join([
+            option("", say(app, "rien", "nothing"), has == ""),
+            option("read", say(app, "voir", "see"), has == "read"),
+            option("write", say(app, "voir et changer", "see and change"), has == "write"),
+        ], "");
+        push(choices, "<label>{web::escape(m.label)}<select name=\"right_{m.name}\">{list}</select></label>");
+    }
+    let tick = match user.admin {
+        true => " checked",
+        false => "",
+    };
+    let hidden = "<input type=\"hidden\" name=\"name\" value=\"{name}\">";
+    let content = """
+    <p><a href="/admin/users">← {say(app, "Comptes", "Accounts")}</a></p>
+    <h1>{name}</h1>
+    {note(message)}
+    <form class="card" method="post" action="/admin/users/rights">{hidden}
+    <label class="tick"><input type="checkbox" name="admin" value="1"{tick}>{say(app, "Administrateur : peut tout faire", "Administrator: can do everything")}</label>
+    {join(choices, "\n")}
+    <button>{say(app, "Enregistrer les droits", "Save the rights")}</button>
+    </form>
+    <form class="card" method="post" action="/admin/users/password">{hidden}
+    <label>{say(app, "Nouveau mot de passe", "New password")}<input type="password" name="password" minlength="{accounts::SHORTEST}" autocomplete="new-password" required></label>
+    <button>{say(app, "Changer le mot de passe", "Change the password")}</button>
+    </form>
+    <form class="card" method="post" action="/admin/users/delete">{hidden}
+    <button class="danger">{say(app, "Supprimer ce compte", "Delete this account")}</button>
+    </form>
+    """;
+    return page(request, user.name, content);
+}
+
+/// An action of the log, in words.
+fn words_of(app: lib::App, action: String) -> String {
+    let words = match action {
+        "entered" => ("est entré", "logged in"),
+        "refused" => ("mot de passe refusé", "password refused"),
+        "closed" => ("trop d'essais", "too many tries"),
+        "added" => ("a ajouté", "added"),
+        "changed" => ("a changé", "changed"),
+        "deleted" => ("a supprimé", "deleted"),
+        "password" => ("a changé son mot de passe", "changed their password"),
+        "account-add" => ("a créé le compte", "created the account"),
+        "account-password" => ("a changé le mot de passe de", "changed the password of"),
+        "account-delete" => ("a supprimé le compte", "deleted the account"),
+        "account-rights" => ("a changé les droits de", "changed the rights of"),
+        other => (other, other),
+    };
+    return say(app, words.0, words.1);
+}
+
+fn log(request: lib::Request) -> Result<lib::Response, String> {
+    let app = request.app;
+    var lines: List<String> = [];
+    for e in journal::latest(app, 200)? {
+        let time = replace(web::start_of(format_date(e.time), 16), "T", " ");
+        push(lines, "<tr><td class=\"soft\">{time}</td><td>{web::escape(e.user)}</td><td>{web::escape(words_of(app, e.action))} {web::escape(e.what)}</td><td class=\"soft\">{web::escape(e.address)}</td></tr>");
+    }
+    let title = say(app, "Journal", "Log");
+    let about = say(app, "Les 200 dernières actions du panneau, en temps universel.", "The last 200 actions of the panel, in universal time.");
+    return page(request, title, "<h1>{title}</h1>\n<p class=\"soft\">{about}</p>\n<div class=\"card wide\"><table>{join(lines, "")}</table></div>");
 }

@@ -22,7 +22,7 @@ stone add kinshasa
 brique run --allow-fs --allow-net
 ```
 
-Il faut BRIQUE 0.17.0 ou plus récent.
+Il faut BRIQUE 0.18.0 ou plus récent.
 
 ## Le panneau d'administration
 
@@ -128,24 +128,42 @@ Gardez à côté les dossiers `templates`, `static` et `data`.
 
 ## Sécurité
 
-- Les mots de passe ne sont jamais gardés : seulement leur empreinte (PBKDF2, 600 000 tours).
-- Après 8 mots de passe faux, le compte se ferme une minute.
-- Un formulaire envoyé par un autre site est refusé.
-- Sur Internet, mettez devant un serveur `https`, comme Caddy ou nginx : sans lui, les mots
-  de passe voyagent en clair. Il doit transmettre `Host` et `X-Forwarded-Proto`.
+Fait pour vous :
 
-## Limites de la 0.1.0
+- Les mots de passe et les sessions ne sont gardés que sous forme d'empreintes : lire le
+  dossier `data` ne permet pas d'entrer.
+- Après 8 mots de passe faux pour un compte, l'adresse qui se trompe attend une minute ; la
+  vraie personne peut toujours entrer d'ailleurs.
+- Chaque compte a ses droits : rien, voir, ou voir et changer, pour chaque modèle. Seul un
+  administrateur gère les comptes.
+- Le panneau tient un **journal** : qui est entré, qui a changé quoi, et les essais refusés.
+- Un visiteur peut envoyer 600 demandes par minute ; `.limit(100)` en accepte moins.
+- Un formulaire envoyé par un autre site est refusé.
+- Le navigateur n'exécute aucun script écrit dans une page : mettez les vôtres dans un
+  fichier de `static`, ou changez la règle avec `.policy("..")`.
+
+À faire par vous :
+
+- **Protégez ce que vous écrivez sans gabarit.** `{{ nom }}` dans un gabarit est sûr, mais
+  pas `kinshasa::html("<p>{nom}</p>")` : écrivez `kinshasa::escape(nom)`.
+- **Sur Internet, mettez devant un serveur `https`**, comme Caddy ou nginx : sans lui, les
+  mots de passe voyagent en clair. Ajoutez alors `.behind_proxy()`. Ce serveur doit donner
+  `Host`, `X-Forwarded-For` et `X-Forwarded-Proto`, et limiter lui-même les demandes.
+- **Ne donnez à personne le dossier `data`**, et faites-en des copies.
+
+## Limites
 
 - Les données sont des fichiers : des milliers d'éléments, pas des millions, et un seul
   programme à la fois. Pas encore de SQL.
-- Pas encore d'envoi de fichiers par les visiteurs, ni de droits par modèle.
-- Le framework est jeune : personne d'autre n'a encore relu sa sécurité.
+- Le journal note les actions du panneau, pas celles de vos propres pages.
+- Pas encore d'envoi de fichiers par les visiteurs, ni de double authentification.
+- Personne d'autre n'a encore relu la sécurité de ce framework.
 
 ## In English
 
 A small web framework for [BRIQUE](https://github.com/Mudiambat13/brique): routes as in
 Flask, models and an administration panel as in Django. The names in the code are in
 English; write `.in_english()` to have the panel and the messages in English too. It needs
-BRIQUE 0.17.0.
+BRIQUE 0.18.0.
 
 MIT license.

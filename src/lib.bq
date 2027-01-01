@@ -29,6 +29,8 @@ pub struct Request {
     body: String,
     /// The parts of the address named in the route, as `id` in `/articles/<id>`.
     params: Map<String, String>,
+    /// Where the visitor is, as `203.0.113.7`.
+    address: String,
     /// Who logged in, if somebody did.
     user: Option<accounts::User>,
     app: App,
@@ -64,7 +66,14 @@ pub struct App {
     with_admin: Bool,
     english: Bool,
     debugging: Bool,
+    /// Requests that one visitor can send in a minute; 0 for no limit.
+    limit: Int,
+    proxied: Bool,
+    /// What the pages may load: a `Content-Security-Policy`.
+    policy: String,
 }
+
+const POLICY: String = "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
 
 impl App {
     pub fn new(name: String) -> App {
@@ -78,6 +87,9 @@ impl App {
             with_admin: false,
             english: false,
             debugging: false,
+            limit: 600,
+            proxied: false,
+            policy: POLICY,
         };
     }
 
@@ -151,6 +163,31 @@ impl App {
     pub fn debug(self) -> App {
         var app = self;
         app.debugging = true;
+        return app;
+    }
+
+    /// Lets one visitor send this many requests in a minute instead of 600; 0 for no limit.
+    pub fn limit(self, requests: Int) -> App {
+        var app = self;
+        app.limit = requests;
+        return app;
+    }
+
+    /// Says that another server, such as Caddy or nginx, is in front of this one. The
+    /// address of a visitor is then the one it gives in `X-Forwarded-For`, and limiting
+    /// the requests is its work. Never without such a server: anybody could lie.
+    pub fn behind_proxy(self) -> App {
+        var app = self;
+        app.proxied = true;
+        return app;
+    }
+
+    /// What the pages may load, as a `Content-Security-Policy`. At first only what comes
+    /// from the site itself, and no script written inside a page: what a visitor would
+    /// manage to write in one could do nothing. `""` for no rule.
+    pub fn policy(self, rule: String) -> App {
+        var app = self;
+        app.policy = rule;
         return app;
     }
 
@@ -239,7 +276,7 @@ fn response(status: Int, kind: String, body: String) -> Response {
     return Response { status: status, headers: { "Content-Type": kind }, body: body, file: "" };
 }
 
-/// A page.
+/// A page. Nothing in it is made safe: see `escape`, or use a template.
 pub fn html(body: String) -> Result<Response, String> {
     return Ok(response(200, "text/html; charset=utf-8", body));
 }
@@ -267,7 +304,8 @@ pub fn not_found() -> Result<Response, String> {
     return Ok(response(404, "text/html; charset=utf-8", ""));
 }
 
-/// Text that is safe inside HTML. Templates do it by themselves.
+/// Text that is safe inside HTML: for everything that a visitor wrote and that goes in
+/// `html`. Templates do it by themselves.
 pub fn escape(text: String) -> String {
     return web::escape(text);
 }
