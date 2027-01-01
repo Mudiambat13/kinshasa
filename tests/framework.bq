@@ -43,7 +43,13 @@ fn page(request: kinshasa::Request) -> Result<kinshasa::Response, String> {
 fn clean(name: String) -> String {
     let folder = path_join(FOLDER, name);
     for file in unwrap_or(list_dir(folder), []) {
-        unwrap(remove_file(path_join(folder, file)));
+        let path = path_join(folder, file);
+        if is_dir(path) {
+            clean(path_join(name, file));
+            unwrap(remove_dir(path));
+        } else {
+            unwrap(remove_file(path));
+        }
     }
     return folder;
 }
@@ -549,7 +555,6 @@ fn shop() -> kinshasa::App {
 }
 
 fn test_images() -> Result<Unit, String> {
-    clean("images/images");
     let a = shop();
     let folder = path_join(FOLDER, "images/images");
     let stored = || len(unwrap_or(list_dir(folder), []));
