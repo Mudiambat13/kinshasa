@@ -1,9 +1,30 @@
 # Kinshasa
 
-Un petit framework web pour [BRIQUE](https://github.com/Mudiambat13/brique) : simple comme
-Flask, avec des modèles et un panneau d'administration comme Django.
+**Le framework web de [BRIQUE](https://github.com/Mudiambat13/brique).** Décrivez ce que
+votre site garde, écrivez vos pages : Kinshasa s'occupe du reste.
 
 [English](#in-english)
+
+![À gauche, le panneau d'administration avec deux articles et leurs photos ; à droite, le même marché vu par les visiteurs](assets/apercu.png)
+
+- **Léger** : un site tient dans un seul fichier de quelques lignes.
+- **Un panneau d'administration prêt à l'emploi** : listes, recherche, formulaires, photos,
+  comptes et droits, sur téléphone comme sur ordinateur.
+- **Les données incluses** : une base SQLite, sans rien installer. Elle suit vos modèles
+  quand ils changent.
+- **Protégé dès le départ** : mots de passe, sessions, formulaires et envois de fichiers.
+- **Un seul programme à mettre en ligne**, avec vos pages à côté.
+- **En français**, et en anglais si vous préférez.
+
+## Votre premier site
+
+```sh
+stone new mon-site
+cd mon-site
+stone add kinshasa
+```
+
+Dans `src/main.bq` :
 
 ```rust
 import kinshasa;
@@ -16,10 +37,7 @@ kinshasa::App::new("Mon site").get("/", accueil).start(8000);
 ```
 
 ```sh
-stone new mon-site
-cd mon-site
-stone add kinshasa
-brique run --allow-fs --allow-net
+brique run --allow-fs --allow-net    # puis ouvrez http://127.0.0.1:8000
 ```
 
 Il faut BRIQUE 0.19.0 ou plus récent.
@@ -258,9 +276,13 @@ Fait pour vous :
 
 ## In English
 
-A small web framework for [BRIQUE](https://github.com/Mudiambat13/brique): routes as in
-Flask, models and an administration panel as in Django. The names in the code are in
-English; write `.in_english()` to have the panel and the messages in English too. It needs
-BRIQUE 0.19.0.
+**The web framework of [BRIQUE](https://github.com/Mudiambat13/brique).** Describe what
+your site keeps, write your pages, and Kinshasa does the rest: routes, templates, a
+ready-made administration panel with accounts and rights, photos, and a SQLite database
+inside that follows your models when they change. A site becomes one program to put online.
+
+The names in the code are in English; write `.in_english()` to have the panel and the
+messages in English too. It needs BRIQUE 0.19.0 or later. The guide above is in French, but
+its examples can be read without it.
 
 MIT license.

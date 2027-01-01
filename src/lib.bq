@@ -1,4 +1,4 @@
-//! Un petit framework web : des routes, des modèles, des gabarits et un panneau d'administration.
+//! Le framework web de BRIQUE : des routes, des modèles, des gabarits et un panneau d'administration.
 //!
 //! ```
 //! import kinshasa;
