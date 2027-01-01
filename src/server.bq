@@ -116,7 +116,7 @@ fn find_answer(request: lib::Request) -> Result<lib::Response, String> {
         }
     }
     if method == "GET" {
-        match media::file_of(app.data, request.path) {
+        match media::seen_at(app.data, request.path) {
             Some(path) => {
                 let headers = {
                     "Content-Type": web::type_of(path),

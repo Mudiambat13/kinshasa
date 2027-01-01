@@ -557,7 +557,12 @@ fn shop() -> kinshasa::App {
 fn test_images() -> Result<Unit, String> {
     let a = shop();
     let folder = path_join(FOLDER, "images/images");
-    let stored = || len(unwrap_or(list_dir(folder), []));
+    let stored = || {
+        let small = len(unwrap_or(list_dir(path_join(folder, "small")), []));
+        let all = filter(unwrap_or(list_dir(folder), []), |f| f != "small");
+        assert(small == len(all));
+        return small;
+    };
     kinshasa::create_user(a, "Ada", "long enough", true)?;
     let ada = enter(a, "Ada", "long enough", "");
     let image = gif(path_join(FOLDER, "images-sent"))?;
@@ -595,6 +600,18 @@ fn test_images() -> Result<Unit, String> {
     assert(unwrap(a.database().find("goods", 1)?).text("back") == "" && stored() == 1);
     assert(send("/admin/data/goods/1", { "name": "salt" }, { "photo": image }).status == 303);
     assert(get(a, address).status == 404 && stored() == 1);
+    // a large one becomes lighter, and has a small copy
+    assert(send("/admin/data/goods/1", { "name": "salt" }, { "photo": "assets/apercu.png" }).status == 303);
+    let big = unwrap(a.database().find("goods", 1)?).text("photo");
+    let (_, width, _) = image_clean(get(a, big).file, path_join(FOLDER, "images-sent/big"))?;
+    let (_, small, _) = image_clean(get(a, kinshasa::small(big)).file, path_join(FOLDER, "images-sent/small"))?;
+    assert(width == 864 && small == 480 && stored() == 1);
+    assert(kinshasa::small("") == "" && kinshasa::small(kinshasa::small(big)) == kinshasa::small(big));
+    // those of version 0.3.0 have no small copy
+    remove_file(get(a, kinshasa::small(big)).file)?;
+    assert(get(a, kinshasa::small(big)).file == get(a, big).file);
+    assert(get(a, "/media/small/../../site.db").status == 404 && get(a, "/media/small/small/" + substr(big, 7, len(big) - 7)).status == 404);
+    assert(send("/admin/data/goods/1", { "name": "salt" }, { "photo": image }).status == 303);
     // an address is not chosen by hand
     assert(is_err(a.database().change("goods", 1, { "photo": Json::Text("https://evil.example/a.gif") })));
     assert(a.database().query("goods").search("media").count()? == 0);

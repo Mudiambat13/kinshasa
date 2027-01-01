@@ -40,7 +40,7 @@ kinshasa::App::new("Mon site").get("/", accueil).start(8000);
 brique run --allow-fs --allow-net    # puis ouvrez http://127.0.0.1:8000
 ```
 
-Il faut BRIQUE 0.19.0 ou plus récent.
+Il faut BRIQUE 0.20.0 ou plus récent.
 
 ## Le panneau d'administration
 
@@ -167,6 +167,11 @@ Sa valeur est une adresse, à mettre dans un gabarit :
 {% if a.photo %}<img src="{{ a.photo }}" alt="{{ a.nom }}">{% endif %}
 ```
 
+Une grande photo est réduite à 1600 points de côté, ce qui suffit pour un écran ;
+`.images_up_to(3000)` en garde 3000. Chaque image a aussi une petite copie, pour les listes :
+`{{ a.photo|small }}` dans un gabarit, `kinshasa::small(adresse)` dans le code. La photo
+d'origine n'est pas gardée.
+
 Dans vos propres pages, le formulaire doit avoir `enctype="multipart/form-data"` :
 
 ```rust
@@ -222,7 +227,7 @@ Dans le dossier `templates` :
 {% endblock %}
 ```
 
-Il y a aussi `{% if %}`, `{% include %}` et les filtres `|length`, `|upper`, `|lower`. Ce
+Il y a aussi `{% if %}`, `{% include %}` et les filtres `|length`, `|upper`, `|lower`, `|small`. Ce
 qui est écrit par `{{ }}` ne peut pas devenir du HTML, sauf avec `|safe`.
 
 ### Un vrai site
@@ -269,8 +274,9 @@ Fait pour vous :
 - Une recherche lit tous les éléments du modèle, et pendant une longue question les autres
   visiteurs attendent.
 - Le journal note les actions du panneau, pas celles de vos propres pages.
-- Pas d'autres fichiers que des images, qui gardent leur taille : une photo de 5 Mo est
-  envoyée entière à chaque visiteur.
+- Pas d'autres fichiers que des images. Celles qui bougent gardent leur taille, et celles
+  envoyées avant la version 0.4.0 aussi.
+- Réduire une très grande photo prend 400 Mo de mémoire un instant.
 - Pas encore de double authentification.
 - Personne d'autre n'a encore relu la sécurité de ce framework.
 
@@ -282,7 +288,7 @@ ready-made administration panel with accounts and rights, photos, and a SQLite d
 inside that follows your models when they change. A site becomes one program to put online.
 
 The names in the code are in English; write `.in_english()` to have the panel and the
-messages in English too. It needs BRIQUE 0.19.0 or later. The guide above is in French, but
+messages in English too. It needs BRIQUE 0.20.0 or later. The guide above is in French, but
 its examples can be read without it.
 
 MIT license.

@@ -6,8 +6,8 @@ import web;
 
 /// Where a browser finds them.
 const ADDRESS: String = "/media/";
-/// What a phone takes has up to 50 million points; much more only slows the visitors down.
-const MOST_POINTS: Int = 100_000_000;
+/// Points on the largest side of the copy for the lists.
+const SMALL: Int = 480;
 /// For the choice of a file: an iPhone then sends a JPEG instead of its own format.
 pub const KINDS: String = "image/jpeg,image/png,image/webp,image/gif";
 
@@ -25,18 +25,17 @@ fn folder(data: String) -> String {
     return path_join(data, "images");
 }
 
-/// The file of an image, from its address; `None` if it cannot be one of ours.
-pub fn file_of(data: String, address: String) -> Option<String> {
-    if !starts_with(address, ADDRESS) {
-        return None;
-    }
-    let name = substr(address, len(ADDRESS), len(address) - len(ADDRESS));
+fn ends() -> List<String> {
+    return ["jpeg", "png", "gif", "webp"];
+}
+
+/// Is it the name of one of our images? Gives what is before the end, as `jpeg`.
+fn start_of(name: String) -> Option<String> {
     match web::cut(name, ".") {
         Some((start, end)) => {
             let plain = len(start) == 32 && all(chars(start), |c| (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'));
-            let path = path_join(folder(data), name);
-            if plain && web::among(["jpeg", "png", "gif", "webp"], end) && file_exists(path) {
-                return Some(path);
+            if plain && web::among(ends(), end) {
+                return Some(start);
             }
         }
         None => {}
@@ -44,22 +43,70 @@ pub fn file_of(data: String, address: String) -> Option<String> {
     return None;
 }
 
-/// Keeps an image, without what a phone hides in it, and gives its address.
-pub fn keep(app: lib::App, upload: Upload) -> Result<String, String> {
-    create_dir(app.data)?;
-    create_dir(folder(app.data))?;
-    let name = substr(secret_token()?, 0, 32);
-    let new = path_join(folder(app.data), name + ".new");
-    match image_clean(upload.path, new) {
-        Ok((kind, width, height)) => {
-            if width * height > MOST_POINTS {
-                remove_file(new)?;
-                return Err(say(app, "cette image est trop grande", "this image is too large"));
+/// The file of an image, from its address; `None` if it cannot be one of ours.
+pub fn file_of(data: String, address: String) -> Option<String> {
+    if !starts_with(address, ADDRESS) {
+        return None;
+    }
+    let name = substr(address, len(ADDRESS), len(address) - len(ADDRESS));
+    let path = path_join(folder(data), name);
+    if is_some(start_of(name)) && file_exists(path) {
+        return Some(path);
+    }
+    return None;
+}
+
+/// The address of the small copy of an image; another text stays the same.
+pub fn small(address: String) -> String {
+    if !starts_with(address, ADDRESS) || starts_with(address, ADDRESS + "small/") {
+        return address;
+    }
+    return ADDRESS + "small/" + substr(address, len(ADDRESS), len(address) - len(ADDRESS));
+}
+
+/// The file that answers an address: an image, its small copy, or itself if it has none.
+pub fn seen_at(data: String, address: String) -> Option<String> {
+    let start = ADDRESS + "small/";
+    if !starts_with(address, start) {
+        return file_of(data, address);
+    }
+    let name = substr(address, len(start), len(address) - len(start));
+    match start_of(name) {
+        Some(known) => {
+            for end in ends() {
+                let path = path_join(path_join(folder(data), "small"), known + "." + end);
+                if file_exists(path) {
+                    return Some(path);
+                }
             }
-            rename(new, path_join(folder(app.data), name + "." + kind))?;
+        }
+        None => {}
+    }
+    return file_of(data, ADDRESS + name);
+}
+
+/// Keeps an image, without what a phone hides in it, and gives its address. There are two
+/// copies: one for a whole screen, and a small one for the lists.
+pub fn keep(app: lib::App, upload: Upload) -> Result<String, String> {
+    let main = folder(app.data);
+    let others = path_join(main, "small");
+    for each in [app.data, main, others] {
+        create_dir(each)?;
+    }
+    let name = substr(secret_token()?, 0, 32);
+    let new = path_join(main, name + ".new");
+    match await image_resize(upload.path, new, app.image_size) {
+        Ok((kind, _, _)) => {
+            let small = path_join(others, name + ".new");
+            let (small_kind, _, _) = await image_resize(new, small, SMALL)?;
+            rename(small, path_join(others, name + "." + small_kind))?;
+            rename(new, path_join(main, name + "." + kind))?;
             return Ok(ADDRESS + name + "." + kind);
         }
-        Err(_) => {
+        Err(why) => {
+            if contains(why, "points") || contains(why, "imit") {
+                return Err(say(app, "cette image est trop grande", "this image is too large"));
+            }
             return Err(say(
                 app,
                 "ce fichier n'est pas une image JPEG, PNG, GIF ou WebP",
@@ -81,22 +128,43 @@ pub fn forget(db: models::Database, address: String) -> Result<Unit, String> {
         }
     }
     match file_of(db.folder, address) {
-        Some(path) => { return remove_file(path); }
+        Some(path) => {
+            match start_of(path_name(path)) {
+                Some(known) => {
+                    for end in ends() {
+                        let small = path_join(path_join(folder(db.folder), "small"), known + "." + end);
+                        if file_exists(small) {
+                            remove_file(small)?;
+                        }
+                    }
+                }
+                None => {}
+            }
+            return remove_file(path);
+        }
         None => { return Ok(); }
     }
 }
 
 /// Copies every image in a new folder; gives how many there are.
 pub fn copy_all(data: String, to: String) -> Result<Int, String> {
-    if !is_dir(folder(data)) {
+    let number = copy_folder(folder(data), to)?;
+    if number > 0 {
+        copy_folder(path_join(folder(data), "small"), path_join(to, "small"))?;
+    }
+    return Ok(number);
+}
+
+fn copy_folder(from: String, to: String) -> Result<Int, String> {
+    if !is_dir(from) {
         return Ok(0);
     }
-    let names = list_dir(folder(data))?;
+    let names = filter(list_dir(from)?, |n| is_some(start_of(n)));
     if len(names) > 0 {
         create_dir(to)?;
     }
     for name in names {
-        copy_file(path_join(folder(data), name), path_join(to, name))?;
+        copy_file(path_join(from, name), path_join(to, name))?;
     }
     return Ok(len(names));
 }

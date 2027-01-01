@@ -1,12 +1,14 @@
 //! Templates: pages with places for values.
 //!
 //! - `{{ article.name }}` writes a value, and nothing in it can become HTML;
-//!   `{{ text|safe }}` writes HTML as it is. Other filters: `length`, `upper`, `lower`.
+//!   `{{ text|safe }}` writes HTML as it is. Other filters: `length`, `upper`, `lower`, and
+//!   `small` for the address of an image.
 //! - `{% for a in articles %}..{% else %}..{% endfor %}`
 //! - `{% if user %}..{% else %}..{% endif %}`, also with `not`, `==` and `!=`
 //! - `{% include "menu.html" %}`
 //! - `{% extends "base.html" %}` and `{% block content %}..{% endblock %}`
 
+import media;
 import web;
 
 const DEEPEST: Int = 20;
@@ -224,6 +226,8 @@ fn write_value(expression: String, values: Json) -> Result<String, String> {
             value = Json::Int(size(value));
         } else if name == "upper" {
             value = Json::Text(to_upper(text_of(value)));
+        } else if name == "small" {
+            value = Json::Text(media::small(text_of(value)));
         } else if name == "lower" {
             value = Json::Text(to_lower(text_of(value)));
         } else {

@@ -334,7 +334,7 @@ fn records(request: lib::Request, model: models::Model, can_write: Bool) -> Resu
         for i in 0..len(fields) {
             var text = web::escape(shown(request, fields[i], r)?);
             if fields[i].kind == models::Kind::Image && text != "" {
-                text = "<img src=\"{text}\" alt=\"\" loading=\"lazy\">";
+                text = "<img src=\"{media::small(text)}\" alt=\"\" loading=\"lazy\">";
             }
             if i == 0 {
                 text = "<a href=\"/admin/data/{model.name}/{r.id}\">{web::escape(title_of(model, r))}</a>";

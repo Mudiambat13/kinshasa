@@ -71,6 +71,8 @@ pub struct App {
     debugging: Bool,
     /// Bytes in a form with files; 0 to refuse files.
     largest: Int,
+    /// Points on the largest side of an image that is kept.
+    image_size: Int,
     /// Requests that one visitor can send in a minute; 0 for no limit.
     limit: Int,
     proxied: Bool,
@@ -95,6 +97,7 @@ impl App {
             english: false,
             debugging: false,
             largest: 0,
+            image_size: 1600,
             limit: 600,
             proxied: false,
             policy: POLICY,
@@ -186,6 +189,13 @@ impl App {
         return app;
     }
 
+    /// Keeps images with at most this many points on each side (100 to 8000) instead of 1600.
+    pub fn images_up_to(self, points: Int) -> App {
+        var app = self;
+        app.image_size = min(max(points, 100), 8000);
+        return app;
+    }
+
     /// Lets one visitor send this many requests in a minute instead of 600; 0 for no limit.
     pub fn limit(self, requests: Int) -> App {
         var app = self;
@@ -258,7 +268,8 @@ impl Request {
     }
 
     /// Keeps the image chosen in a field of a form, and gives its address for a record;
-    /// `None` if no file was chosen. The `Err` is for people. What a phone hides in a photo,
+    /// `None` if no file was chosen. The `Err` is for people. A large photo becomes lighter,
+    /// and has a small copy: see `small`. What a phone hides in a photo,
     /// such as the place where it was taken, is not kept.
     pub fn image(self, name: String) -> Result<Option<String>, String> {
         if !contains(self.files, name) {
@@ -351,6 +362,12 @@ pub fn not_found() -> Result<Response, String> {
 /// `html`. Templates do it by themselves.
 pub fn escape(text: String) -> String {
     return web::escape(text);
+}
+
+/// The address of the small copy of an image, for a list. A template writes
+/// `{{ a.photo|small }}`.
+pub fn small(address: String) -> String {
+    return media::small(address);
 }
 
 /// Creates an account; `admin` says if it can enter the panel. The `Err` is for people.
