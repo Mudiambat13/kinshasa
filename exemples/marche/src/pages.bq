@@ -1,0 +1,51 @@
+//! Ce que voient les visiteurs.
+
+import kinshasa;
+import kinshasa::models;
+
+pub fn accueil(request: kinshasa::Request) -> Result<kinshasa::Response, String> {
+    let articles = filter(request.db().all("articles")?, |a| a.yes("en_stock"));
+    return request.render("accueil.html", { "articles": models::list(articles) });
+}
+
+fn montrer(
+    request: kinshasa::Request,
+    article: models::Record,
+    message: String,
+) -> Result<kinshasa::Response, String> {
+    return request.render("article.html", {
+        "article": article.json(),
+        "message": Json::Text(message),
+    });
+}
+
+pub fn article(request: kinshasa::Request) -> Result<kinshasa::Response, String> {
+    match request.db().find("articles", request.number("id"))? {
+        Some(a) => { return montrer(request, a, ""); }
+        None => { return kinshasa::not_found(); }
+    }
+}
+
+pub fn commander(request: kinshasa::Request) -> Result<kinshasa::Response, String> {
+    let db = request.db();
+    match db.find("articles", request.number("id"))? {
+        Some(a) => {
+            let commande = db.add("commandes", {
+                "client": Json::Text(request.field("client")),
+                "telephone": Json::Text(request.field("telephone")),
+                "article": Json::Int(a.id),
+                "quantite": Json::Int(unwrap_or(parse_int(request.field("quantite")), 1)),
+                "etat": Json::Text("reçue"),
+            });
+            return match commande {
+                Ok(c) => montrer(request, a, "Merci ! Votre commande n° {c.id} est reçue."),
+                Err(pourquoi) => montrer(request, a, pourquoi),
+            };
+        }
+        None => { return kinshasa::not_found(); }
+    }
+}
+
+pub fn api(request: kinshasa::Request) -> Result<kinshasa::Response, String> {
+    return kinshasa::json(models::list(request.db().all("articles")?));
+}

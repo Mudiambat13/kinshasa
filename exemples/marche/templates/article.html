@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block titre %}{{ article.nom }} · {{ app }}{% endblock %}
+{% block contenu %}
+{% if message %}<p class="message" role="status">{{ message }}</p>{% endif %}
+<h1>{{ article.nom }}</h1>
+<p class="prix">{{ article.prix }} FC</p>
+<p>{{ article.description }}</p>
+<form method="post">
+<label>Votre nom <input name="client" required></label>
+<label>Téléphone <input name="telephone" type="tel" required></label>
+<label>Quantité <input name="quantite" type="number" min="1" value="1" required></label>
+<button>Commander</button>
+</form>
+{% endblock %}

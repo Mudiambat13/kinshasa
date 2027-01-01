@@ -1,0 +1,7 @@
+/.brique
+/build
+*.bbc
+/tests/tmp
+/exemples/*/.brique
+/exemples/*/build
+/exemples/*/data

@@ -1,0 +1,508 @@
+//! The administration panel: everything that the models keep, and who can enter.
+
+import accounts;
+import lib;
+import models;
+import web;
+
+const PER_PAGE: Int = 50;
+/// Records offered in the list of a link.
+const MOST_LINKS: Int = 1000;
+/// Columns of a list.
+const COLUMNS: Int = 4;
+
+const STYLE: String = """
+:root {{ color-scheme: light dark; --ink: #17233b; --soft: #5b6880; --paper: #f4f6fa; --card: #fff; --line: #dbe1ea; --blue: #0a5bb5; --gold: #f7c600; --red: #b9182c }}
+@media (prefers-color-scheme: dark) {{ :root {{ --ink: #e8edf6; --soft: #9aa8c0; --paper: #0e1624; --card: #172236; --line: #2a3950; --blue: #6fb0ff; --red: #ff7b8a }} }}
+* {{ box-sizing: border-box }}
+body {{ margin: 0; font: 1rem/1.5 system-ui, sans-serif; color: var(--ink); background: var(--paper) }}
+a {{ color: var(--blue) }}
+header {{ background: #0a3f80; color: #fff; border-bottom: 4px solid var(--gold) }}
+header > div {{ max-width: 68rem; margin: auto; padding: .7rem 1rem; display: flex; flex-wrap: wrap; gap: .4rem 1.1rem; align-items: center }}
+header a {{ color: #fff; text-decoration: none }}
+header strong {{ font-size: 1.15rem; margin-right: auto }}
+header button {{ background: none; border: 1px solid #ffffff80; color: #fff; padding: .25rem .7rem }}
+main {{ max-width: 68rem; margin: auto; padding: 1.2rem 1rem 3rem }}
+h1 {{ font-size: 1.5rem; margin: .3rem 0 1rem }}
+.row {{ display: flex; flex-wrap: wrap; gap: .7rem; align-items: center; margin-bottom: 1rem }}
+.row h1 {{ margin: 0 auto 0 0 }}
+.cards {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: .8rem }}
+.card {{ background: var(--card); border: 1px solid var(--line); border-radius: .6rem; padding: 1rem }}
+.cards .card {{ text-decoration: none; color: inherit }}
+.cards .card:hover {{ border-color: var(--blue) }}
+.card b {{ display: block; font-size: 1.9rem; line-height: 1.2; color: var(--blue) }}
+.wide {{ overflow-x: auto; padding: 0 }}
+table {{ border-collapse: collapse; width: 100% }}
+th, td {{ text-align: left; padding: .6rem .9rem; border-bottom: 1px solid var(--line) }}
+th {{ color: var(--soft); font-size: .85rem }}
+tr:last-child td {{ border-bottom: 0 }}
+form.card {{ max-width: 38rem }}
+label {{ display: block; margin: 0 0 1rem; font-weight: 600 }}
+label.tick {{ display: flex; gap: .5rem; align-items: center }}
+input, select, textarea {{ display: block; width: 100%; font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--line); border-radius: .4rem; padding: .5rem .6rem; margin-top: .25rem; font-weight: 400 }}
+input[type=checkbox] {{ width: auto; margin: 0 }}
+.row input {{ width: 14rem; margin: 0 }}
+textarea {{ min-height: 9rem }}
+button, .button {{ display: inline-block; font: inherit; cursor: pointer; border: 0; border-radius: .4rem; padding: .5rem 1rem; background: #0a5bb5; color: #fff; text-decoration: none }}
+.danger {{ background: #b9182c }}
+.problem {{ color: var(--red); font-weight: 400; display: block; font-size: .9rem }}
+.note {{ background: var(--card); border-left: 4px solid var(--gold); padding: .6rem .9rem; margin-bottom: 1rem }}
+.soft {{ color: var(--soft) }}
+""";
+
+fn say(app: lib::App, french: String, english: String) -> String {
+    if app.english {
+        return english;
+    }
+    return french;
+}
+
+/// A page of the panel, around `content`.
+fn page(request: lib::Request, title: String, content: String) -> Result<lib::Response, String> {
+    let app = request.app;
+    let name = web::escape(app.name);
+    let menu = match request.user {
+        Some(u) => """
+        <a href="/">{say(app, "Voir le site", "See the site")}</a>
+        <a href="/admin/users">{say(app, "Comptes", "Accounts")}</a>
+        <span>{web::escape(u.name)}</span>
+        <form method="post" action="/admin/logout"><button>{say(app, "Sortir", "Log out")}</button></form>
+        """,
+        None => "",
+    };
+    let body = """
+    <!doctype html>
+    <html lang="{say(app, "fr", "en")}">
+    <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title>{web::escape(title)} · {name}</title>
+    <style>
+    {STYLE}
+    </style>
+    </head>
+    <body>
+    <header><div><strong><a href="/admin">{name}</a></strong>
+    {menu}
+    </div></header>
+    <main>
+    {content}
+    </main>
+    </body>
+    </html>
+    """;
+    return Ok(private(unwrap(lib::html(body))));
+}
+
+/// Neither kept by a browser nor shown inside another site.
+fn private(response: lib::Response) -> lib::Response {
+    let policy = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+    return response
+    .with_header("Cache-Control", "no-store")
+    .with_header("X-Frame-Options", "DENY")
+    .with_header("Referrer-Policy", "same-origin")
+    .with_header("Content-Security-Policy", policy);
+}
+
+fn go(address: String) -> Result<lib::Response, String> {
+    return Ok(private(unwrap(lib::redirect(address))));
+}
+
+/// A message above a page.
+fn note(text: String) -> String {
+    if text == "" {
+        return "";
+    }
+    return "<p class=\"note\" role=\"status\">{web::escape(text)}</p>";
+}
+
+pub fn answer(request: lib::Request) -> Result<lib::Response, String> {
+    let sent = request.method == "POST";
+    if !sent && request.method != "GET" && request.method != "HEAD" {
+        return Ok(unwrap(lib::text("")).with_status(405));
+    }
+    if request.path == "/admin/login" {
+        return login(request, sent);
+    }
+    let allowed = match request.user {
+        Some(u) => u.admin,
+        None => false,
+    };
+    if !allowed {
+        return go("/admin/login");
+    }
+    let parts = split(request.path, "/");
+    // "/admin/a/b" gives "", "admin", "a", "b"
+    let rest = slice(parts, 2, len(parts) - 2);
+    if len(rest) == 0 {
+        return home(request);
+    }
+    if len(rest) == 1 && rest[0] == "logout" && sent {
+        return request.log_out(go("/admin/login")?);
+    }
+    if rest[0] == "users" {
+        return users(request, rest, sent);
+    }
+    if rest[0] == "data" && len(rest) >= 2 && is_ok(request.db().model(rest[1])) {
+        let model = request.db().model(rest[1])?;
+        if len(rest) == 2 && !sent {
+            return records(request, model);
+        }
+        if len(rest) == 3 && rest[2] == "new" {
+            return edit(request, model, None, sent);
+        }
+        if len(rest) >= 3 && is_int(rest[2]) {
+            match request.db().find(model.name, parse_int(rest[2])?)? {
+                Some(record) => {
+                    if len(rest) == 3 {
+                        return edit(request, model, Some(record), sent);
+                    }
+                    if len(rest) == 4 && rest[3] == "delete" {
+                        return delete(request, model, record, sent);
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+    return lib::not_found();
+}
+
+fn login(request: lib::Request, sent: Bool) -> Result<lib::Response, String> {
+    let app = request.app;
+    var message = "";
+    if sent {
+        // a password can start or end with a space
+        let password = web::value(request.form, "password");
+        match request.log_in(request.field("name"), password, go("/admin")?)? {
+            Some(response) => { return Ok(response); }
+            None => {
+                message = say(
+                    app,
+                    "Le nom ou le mot de passe ne convient pas. Après plusieurs essais, attendez une minute.",
+                    "The name or the password is wrong. After several tries, wait for a minute.",
+                );
+            }
+        }
+    } else if len(accounts::users(app)?) == 0 {
+        message = say(
+            app,
+            "Il n'y a pas encore de compte : lancez le programme avec le mot « admin » pour en créer un.",
+            "There is no account yet: run the program with the word \"admin\" to create one.",
+        );
+    }
+    let content = """
+    <h1>{say(app, "Administration", "Administration")}</h1>
+    {note(message)}
+    <form class="card" method="post" action="/admin/login">
+    <label>{say(app, "Nom", "Name")}<input name="name" autocomplete="username" value="{web::escape(request.field("name"))}" required autofocus></label>
+    <label>{say(app, "Mot de passe", "Password")}<input type="password" name="password" autocomplete="current-password" required></label>
+    <button>{say(app, "Entrer", "Log in")}</button>
+    </form>
+    """;
+    var around = request;
+    around.user = None;
+    return page(around, "Administration", content);
+}
+
+fn home(request: lib::Request) -> Result<lib::Response, String> {
+    let app = request.app;
+    var cards: List<String> = [];
+    for m in app.models {
+        let n = len(request.db().all(m.name)?);
+        push(cards, "<a class=\"card\" href=\"/admin/data/{m.name}\"><b>{n}</b>{web::escape(m.label)}</a>");
+    }
+    if len(cards) == 0 {
+        push(cards, "<p>" + say(app, "Aucun modèle : voyez `App.model`.", "No model: see `App.model`.") + "</p>");
+    }
+    let title = say(app, "Tableau de bord", "Dashboard");
+    return page(request, title, "<h1>{title}</h1>\n<div class=\"cards\">{join(cards, "")}</div>");
+}
+
+/// How people recognize a record.
+fn title_of(model: models::Model, record: models::Record) -> String {
+    let text = record.text(model.fields[0].name);
+    if text == "" {
+        return "n° {record.id}";
+    }
+    return text;
+}
+
+/// A value as a list shows it.
+fn shown(request: lib::Request, field: models::Field, record: models::Record) -> Result<String, String> {
+    match field.kind {
+        models::Kind::YesNo => {
+            return Ok(match record.yes(field.name) {
+                true => say(request.app, "oui", "yes"),
+                false => say(request.app, "non", "no"),
+            });
+        }
+        models::Kind::Link(other) => {
+            return Ok(match request.db().find(other, record.number(field.name))? {
+                Some(r) => title_of(request.db().model(other)?, r),
+                None => "",
+            });
+        }
+        _ => {}
+    }
+    let text = record.text(field.name);
+    if len(text) > 80 {
+        return Ok(substr(text, 0, 80) + "…");
+    }
+    return Ok(text);
+}
+
+fn records(request: lib::Request, model: models::Model) -> Result<lib::Response, String> {
+    let app = request.app;
+    let words = to_lower(trim(web::value(request.query, "q")));
+    var found: List<models::Record> = [];
+    for r in reverse(request.db().all(model.name)?) {
+        if words == "" || any(model.fields, |f| contains(to_lower(r.text(f.name)), words)) {
+            push(found, r);
+        }
+    }
+    let pages = max(1, (len(found) + PER_PAGE - 1) / PER_PAGE);
+    let asked = unwrap_or(parse_int(web::value(request.query, "page")), 1);
+    let number = min(max(asked, 1), pages);
+    let first = (number - 1) * PER_PAGE;
+    let fields = slice(model.fields, 0, min(COLUMNS, len(model.fields)));
+    let heads = map(fields, |f| "<th>{web::escape(f.label)}</th>");
+    var lines: List<String> = [];
+    for r in slice(found, first, min(PER_PAGE, len(found) - first)) {
+        var cells: List<String> = [];
+        for i in 0..len(fields) {
+            var text = web::escape(shown(request, fields[i], r)?);
+            if i == 0 {
+                text = "<a href=\"/admin/data/{model.name}/{r.id}\">{web::escape(title_of(model, r))}</a>";
+            }
+            push(cells, "<td>{text}</td>");
+        }
+        push(lines, "<tr>{join(cells, "")}</tr>");
+    }
+    let table = match len(lines) {
+        0 => "<p class=\"soft\">" + say(app, "Rien ici pour le moment.", "Nothing here yet.") + "</p>",
+        _ => "<div class=\"card wide\"><table><tr>{join(heads, "")}</tr>{join(lines, "")}</table></div>",
+    };
+    let same = "q={url_encode(words)}&amp;page=";
+    var turn = "";
+    if number > 1 {
+        turn += "<a href=\"?{same}{number - 1}\">← {say(app, "Précédents", "Previous")}</a> ";
+    }
+    if number < pages {
+        turn += "<a href=\"?{same}{number + 1}\">{say(app, "Suivants", "Next")} →</a>";
+    }
+    let label = web::escape(model.label);
+    let search = say(app, "Chercher", "Search");
+    let content = """
+    <div class="row"><h1>{label} <span class="soft">({len(found)})</span></h1>
+    <form method="get"><input type="search" name="q" value="{web::escape(words)}" placeholder="{search}" aria-label="{search}"></form>
+    <a class="button" href="/admin/data/{model.name}/new">{say(app, "Ajouter", "Add")}</a></div>
+    {table}
+    <p>{turn}</p>
+    """;
+    return page(request, model.label, content);
+}
+
+fn option(value: String, label: String, chosen: Bool) -> String {
+    let mark = match chosen {
+        true => " selected",
+        false => "",
+    };
+    return "<option value=\"{web::escape(value)}\"{mark}>{web::escape(label)}</option>";
+}
+
+/// The place where a field is written.
+fn input(request: lib::Request, field: models::Field, value: String, problem: String) -> Result<String, String> {
+    let app = request.app;
+    let name = web::escape(field.name);
+    let safe = web::escape(value);
+    let needed = match field.required {
+        true => " required",
+        false => "",
+    };
+    let error = match problem {
+        "" => "",
+        _ => "<span class=\"problem\">{web::escape(problem)}</span>",
+    };
+    let label = web::escape(field.label);
+    let common = "name=\"{name}\"{needed}";
+    match field.kind {
+        models::Kind::YesNo => {
+            let tick = match value {
+                "" | "false" => "",
+                _ => " checked",
+            };
+            return Ok("<label class=\"tick\"><input type=\"checkbox\" name=\"{name}\" value=\"1\"{tick}>{label}{error}</label>");
+        }
+        _ => {}
+    }
+    let place = match field.kind {
+        models::Kind::LongText => "<textarea {common}>{safe}</textarea>",
+        models::Kind::Number => "<input type=\"number\" step=\"1\" {common} value=\"{safe}\">",
+        models::Kind::Decimal => "<input inputmode=\"decimal\" {common} value=\"{safe}\">",
+        models::Kind::Date => "<input type=\"date\" {common} value=\"{safe}\">",
+        models::Kind::Choice(among) => "<select {common}>{option("", "—", value == "")}{join(map(among, |a| option(a, a, a == value)), "")}</select>",
+        models::Kind::Link(other) => links(request, other, common, value)?,
+        _ => "<input {common} value=\"{safe}\">",
+    };
+    let free = match field.required {
+        true => "",
+        false => " <span class=\"soft\">({say(app, "facultatif", "optional")})</span>",
+    };
+    return Ok("<label>{label}{free}{place}{error}</label>");
+}
+
+fn links(request: lib::Request, other: String, common: String, value: String) -> Result<String, String> {
+    let model = request.db().model(other)?;
+    let all = reverse(request.db().all(other)?);
+    var options = [option("", "—", value == "")];
+    for r in slice(all, 0, min(MOST_LINKS, len(all))) {
+        push(options, option(to_string(r.id), title_of(model, r), to_string(r.id) == value));
+    }
+    return Ok("<select {common}>{join(options, "")}</select>");
+}
+
+fn edit(
+    request: lib::Request,
+    model: models::Model,
+    record: Option<models::Record>,
+    sent: Bool,
+) -> Result<lib::Response, String> {
+    let app = request.app;
+    var problems: Map<String, String> = {};
+    var message = "";
+    if sent {
+        let (values, wrong) = request.db().read_form(model.name, request.form)?;
+        problems = wrong;
+        if len(wrong) == 0 {
+            let done = match record {
+                Some(r) => request.db().change(model.name, r.id, values),
+                None => request.db().add(model.name, values),
+            };
+            match done {
+                Ok(_) => { return go("/admin/data/{model.name}"); }
+                Err(why) => { message = why; }
+            }
+        } else {
+            message = say(app, "Rien n'est enregistré : corrigez les champs en rouge.", "Nothing was saved: correct the fields in red.");
+        }
+    }
+    var inputs: List<String> = [];
+    for f in model.fields {
+        let value = match (sent, record) {
+            (true, _) => web::value(request.form, f.name),
+            (false, Some(r)) => r.text(f.name),
+            (false, None) => "",
+        };
+        push(inputs, input(request, f, value, web::value(problems, f.name))?);
+    }
+    let (title, more) = match record {
+        Some(r) => (
+            title_of(model, r),
+            " <a class=\"button danger\" href=\"/admin/data/{model.name}/{r.id}/delete\">{say(app, "Supprimer…", "Delete…")}</a>",
+        ),
+        None => (say(app, "Ajouter", "Add"), ""),
+    };
+    let content = """
+    <p><a href="/admin/data/{model.name}">← {web::escape(model.label)}</a></p>
+    <h1>{web::escape(title)}</h1>
+    {note(message)}
+    <form class="card" method="post">
+    {join(inputs, "\n")}
+    <button>{say(app, "Enregistrer", "Save")}</button>{more}
+    </form>
+    """;
+    return page(request, title, content);
+}
+
+fn delete(
+    request: lib::Request,
+    model: models::Model,
+    record: models::Record,
+    sent: Bool,
+) -> Result<lib::Response, String> {
+    let app = request.app;
+    var message = "";
+    if sent {
+        match request.db().remove(model.name, record.id) {
+            Ok(_) => { return go("/admin/data/{model.name}"); }
+            Err(why) => { message = why; }
+        }
+    }
+    let name = web::escape(title_of(model, record));
+    let title = say(app, "Supprimer", "Delete");
+    let content = """
+    <h1>{title} : {name}</h1>
+    {note(message)}
+    <form class="card" method="post">
+    <p>{say(app, "On ne pourra pas revenir en arrière.", "This cannot be undone.")}</p>
+    <button class="danger">{title}</button>
+    <a href="/admin/data/{model.name}/{record.id}">{say(app, "Annuler", "Cancel")}</a>
+    </form>
+    """;
+    return page(request, title, content);
+}
+
+fn users(request: lib::Request, rest: List<String>, sent: Bool) -> Result<lib::Response, String> {
+    let app = request.app;
+    var message = "";
+    if sent {
+        let name = request.field("name");
+        let password = web::value(request.form, "password");
+        let action = match len(rest) {
+            2 => rest[1],
+            _ => "",
+        };
+        let itself = match request.user {
+            Some(u) => u.name == name,
+            None => false,
+        };
+        if action == "delete" && itself {
+            message = say(app, "Vous ne pouvez pas supprimer votre propre compte.", "You cannot delete your own account.");
+        } else {
+            let done = match action {
+                "add" => accounts::create(app, name, password, request.field("admin") != ""),
+                "password" => accounts::set_password(app, name, password),
+                "delete" => accounts::remove_user(app, name),
+                _ => Err(say(app, "action inconnue", "unknown action")),
+            };
+            match done {
+                Ok(_) => { return go("/admin/users"); }
+                Err(why) => { message = why; }
+            }
+        }
+    } else if len(rest) != 1 {
+        return lib::not_found();
+    }
+    let new = say(app, "Nouveau mot de passe", "New password");
+    let change = say(app, "Changer", "Change");
+    let gone = say(app, "Supprimer", "Delete");
+    var lines: List<String> = [];
+    for u in accounts::users(app)? {
+        let name = web::escape(u.name);
+        let role = match u.admin {
+            true => say(app, "administrateur", "administrator"),
+            false => say(app, "membre", "member"),
+        };
+        push(lines, """
+        <tr><td>{name}</td><td>{role}</td>
+        <td><form class="row" method="post" action="/admin/users/password"><input type="hidden" name="name" value="{name}"><input type="password" name="password" minlength="{accounts::SHORTEST}" placeholder="{new}" aria-label="{new}" autocomplete="new-password" required><button>{change}</button></form></td>
+        <td><form method="post" action="/admin/users/delete"><input type="hidden" name="name" value="{name}"><button class="danger">{gone}</button></form></td></tr>
+        """);
+    }
+    let title = say(app, "Comptes", "Accounts");
+    let content = """
+    <h1>{title}</h1>
+    {note(message)}
+    <div class="card wide"><table>{join(lines, "")}</table></div>
+    <h1>{say(app, "Ajouter un compte", "Add an account")}</h1>
+    <form class="card" method="post" action="/admin/users/add">
+    <label>{say(app, "Nom", "Name")}<input name="name" autocomplete="off" required></label>
+    <label>{say(app, "Mot de passe", "Password")}<input type="password" name="password" minlength="{accounts::SHORTEST}" autocomplete="new-password" required></label>
+    <label class="tick"><input type="checkbox" name="admin" value="1">{say(app, "Peut entrer dans l'administration", "Can use this panel")}</label>
+    <button>{say(app, "Ajouter", "Add")}</button>
+    </form>
+    """;
+    return page(request, title, content);
+}

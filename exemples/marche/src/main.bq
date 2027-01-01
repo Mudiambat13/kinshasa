@@ -1,0 +1,20 @@
+//! Le site d'un marché : des articles par catégorie, et des commandes.
+//!
+//!     brique run --allow-fs --allow-net -- admin     crée l'administrateur
+//!     brique run --allow-fs --allow-net              ouvre le site
+
+import donnees;
+import kinshasa;
+import pages;
+
+kinshasa::App::new("Marché de Kinshasa")
+.model(donnees::categories())
+.model(donnees::articles())
+.model(donnees::commandes())
+.files("/static", "static")
+.admin()
+.get("/", pages::accueil)
+.get("/articles/<int:id>", pages::article)
+.post("/articles/<int:id>", pages::commander)
+.get("/api/articles", pages::api)
+.start(8000);

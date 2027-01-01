@@ -1,0 +1,140 @@
+//! Small tools about the web.
+
+import lib;
+
+/// A list with one more element.
+pub fn with<T>(list: List<T>, one: T) -> List<T> {
+    var all = list;
+    push(all, one);
+    return all;
+}
+
+pub fn among<T>(list: List<T>, one: T) -> Bool {
+    return any(list, |x| x == one);
+}
+
+pub fn value(all: Map<String, String>, name: String) -> String {
+    if contains(all, name) {
+        return all[name];
+    }
+    return "";
+}
+
+/// What a person wrote must not become HTML.
+pub fn escape(text: String) -> String {
+    var safe = replace(text, "&", "&amp;");
+    safe = replace(safe, "<", "&lt;");
+    safe = replace(safe, ">", "&gt;");
+    safe = replace(safe, "\"", "&quot;");
+    return replace(safe, "'", "&#39;");
+}
+
+/// What is before the first `mark`, and what is after; `None` without a mark.
+pub fn cut(text: String, mark: String) -> Option<(String, String)> {
+    let at = find(text, mark);
+    if at < 0 {
+        return None;
+    }
+    let after = at + len(mark);
+    return Some((substr(text, 0, at), substr(text, after, len(text) - after)));
+}
+
+pub fn request(
+    app: lib::App,
+    method: String,
+    address: String,
+    headers: Map<String, String>,
+    body: String,
+) -> lib::Request {
+    let (path, query) = unwrap_or(cut(address, "?"), (address, ""));
+    let form = starts_with(value(headers, "content-type"), "application/x-www-form-urlencoded");
+    let fields: Map<String, String> = match form {
+        true => url_query(body),
+        false => {},
+    };
+    return lib::Request {
+        method: method,
+        path: path,
+        query: url_query(query),
+        form: fields,
+        headers: headers,
+        body: body,
+        params: {},
+        user: None,
+        app: app,
+    };
+}
+
+/// The parts of `path` that `pattern` names, if it is the same address.
+pub fn matches(pattern: String, path: String) -> Option<Map<String, String>> {
+    let wanted = split(pattern, "/");
+    let given = split(path, "/");
+    if len(wanted) != len(given) {
+        return None;
+    }
+    var params: Map<String, String> = {};
+    for i in 0..len(wanted) {
+        let decoded = url_decode(given[i]);
+        if is_err(decoded) {
+            return None;
+        }
+        let part = unwrap(decoded);
+        if starts_with(wanted[i], "<") && ends_with(wanted[i], ">") {
+            let name = substr(wanted[i], 1, len(wanted[i]) - 2);
+            if part == "" {
+                return None;
+            }
+            match cut(name, ":") {
+                Some((kind, short)) => {
+                    if kind != "int" || !is_int(part) {
+                        return None;
+                    }
+                    params[short] = part;
+                }
+                None => { params[name] = part; }
+            }
+        } else if wanted[i] != part {
+            return None;
+        }
+    }
+    return Some(params);
+}
+
+/// The cookies that the browser sent.
+pub fn cookie(request: lib::Request, name: String) -> String {
+    for one in split(value(request.headers, "cookie"), ";") {
+        match cut(trim(one), "=") {
+            Some((n, v)) => {
+                if n == name {
+                    return v;
+                }
+            }
+            None => {}
+        }
+    }
+    return "";
+}
+
+/// The type of a file, from its name.
+pub fn type_of(path: String) -> String {
+    return match to_lower(path_extension(path)) {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "json" => "application/json",
+        "txt" | "md" => "text/plain; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "ico" => "image/x-icon",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "pdf" => "application/pdf",
+        "mp3" => "audio/mpeg",
+        "mp4" => "video/mp4",
+        _ => "application/octet-stream",
+    };
+}

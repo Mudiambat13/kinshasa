@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block contenu %}
+<h1>Aujourd'hui au marché</h1>
+<div class="articles">
+{% for a in articles %}
+<a class="article" href="/articles/{{ a.id }}"><strong>{{ a.nom }}</strong> {{ a.prix }} FC</a>
+{% else %}
+<p>Aucun article pour le moment.</p>
+{% endfor %}
+</div>
+{% endblock %}

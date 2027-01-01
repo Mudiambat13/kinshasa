@@ -1,0 +1,263 @@
+// Needs `--allow-fs`: the records go in `tests/tmp`.
+import kinshasa;
+import kinshasa::models;
+
+const FOLDER: String = "tests/tmp";
+
+fn hello(request: kinshasa::Request) -> Result<kinshasa::Response, String> {
+    return kinshasa::text("Mbote {request.param("name")}");
+}
+
+fn twice(request: kinshasa::Request) -> Result<kinshasa::Response, String> {
+    return kinshasa::text("{request.number("n") * 2}");
+}
+
+fn echo(request: kinshasa::Request) -> Result<kinshasa::Response, String> {
+    return kinshasa::text(request.field("word") + request.query["q"]);
+}
+
+fn broken(request: kinshasa::Request) -> Result<kinshasa::Response, String> {
+    let nothing: List<Int> = [];
+    return kinshasa::text("{nothing[request.number("n")]}");
+}
+
+fn refused(request: kinshasa::Request) -> Result<kinshasa::Response, String> {
+    let page = request.render("nowhere.html", {})?;
+    return Ok(page);
+}
+
+fn elsewhere(request: kinshasa::Request) -> Result<kinshasa::Response, String> {
+    return kinshasa::redirect("/a\r\nSet-Cookie: x=1");
+}
+
+fn page(request: kinshasa::Request) -> Result<kinshasa::Response, String> {
+    return request.render("page.html", {
+        "title": Json::Text("<Été>"),
+        "raw": Json::Text("<b>"),
+        "names": Json::List([Json::Text("a"), Json::Text("b&c")]),
+        "none": Json::List([]),
+        "n": Json::Int(2),
+    });
+}
+
+fn clean(name: String) -> String {
+    let folder = path_join(FOLDER, name);
+    for file in unwrap_or(list_dir(folder), []) {
+        unwrap(remove_file(path_join(folder, file)));
+    }
+    return folder;
+}
+
+fn app(name: String) -> kinshasa::App {
+    return kinshasa::App::new("Test")
+        .data_in(clean(name))
+        .templates_in(path_join(FOLDER, name + "-pages"))
+        .in_english()
+        .get("/hello/<name>", hello)
+        .get("/twice/<int:n>", twice)
+        .post("/echo", echo)
+        .get("/broken", broken)
+        .get("/refused", refused)
+        .get("/elsewhere", elsewhere)
+        .get("/page", page)
+        .model(models::model("cities", "Cities", [models::text("name")]))
+        .model(models::model("people", "People", [
+            models::text("name"),
+            models::number("age"),
+            models::decimal("size").optional(),
+            models::date("born").optional(),
+            models::yes_no("member"),
+            models::choice("level", ["low", "high"]),
+            models::link("city", "cities").optional(),
+        ]))
+        .admin();
+}
+
+fn get(a: kinshasa::App, address: String) -> kinshasa::Response {
+    return a.answer(kinshasa::request(a, "GET", address));
+}
+
+fn test_routes() {
+    let a = app("routes");
+    assert(get(a, "/hello/%C3%89va").body == "Mbote Éva");
+    assert(get(a, "/twice/21").body == "42");
+    for wrong in ["/twice/x", "/hello", "/hello/", "/hello/a/b", "/hello/%ff", "/%ff", "/", "/nothing"] {
+        assert(get(a, wrong).status == 404);
+    }
+    assert(get(a, "/echo").status == 405);
+    let sent = a.answer(kinshasa::form(a, "/echo?q=!", { "word": " a&b=c é " }));
+    assert(sent.body == "a&b=c é!");
+}
+
+fn test_errors_do_not_stop_the_others() {
+    let a = app("errors");
+    for address in ["/broken", "/refused"] {
+        let answer = get(a, address);
+        assert(answer.status == 500);
+        assert(!contains(answer.body, "line") && !contains(answer.body, "nowhere"));
+    }
+    assert(contains(get(a.debug(), "/broken").body, "out of range"));
+    assert(get(a, "/hello/you").status == 200);
+    let moved = get(a, "/elsewhere").headers["Location"];
+    assert(!contains(moved, "\n") && !contains(moved, "\r"));
+}
+
+fn test_templates() -> Result<Unit, String> {
+    let a = app("templates");
+    let folder = path_join(FOLDER, "templates-pages");
+    create_dir(folder)?;
+    write_file(path_join(folder, "base.html"), "[{{% block a %}}base{{% endblock %}}|{{% block b %}}kept{{% endblock %}}]")?;
+    write_file(path_join(folder, "bit.html"), "({{{{ n }}}})")?;
+    let text = "{{% extends \"base.html\" %}}{{% block a %}}{{{{ title }}}}{{{{ raw|safe }}}}{{{{ title|length }}}}{{{{ missing.x }}}}{{% for x in names %}}{{% include \"bit.html\" %}}{{{{ x|upper }}}}{{% endfor %}}{{% for x in none %}}x{{% else %}}empty{{% endfor %}}{{% if n == 2 %}}two{{% endif %}}{{% if not none %}}no{{% else %}}yes{{% endif %}}{{% endblock %}}";
+    write_file(path_join(folder, "page.html"), text)?;
+    let body = get(a, "/page").body;
+    assert(body == "[&lt;Été&gt;<b>5(2)A(2)B&amp;Cemptytwono|kept]");
+    for wrong in [
+        "{{% if n %}}",
+        "{{% endif %}}",
+        "{{% for x names %}}{{% endfor %}}",
+        "{{{{ n",
+        "{{% jump %}}",
+        "{{{{ n|jump }}}}",
+        "{{% include \"page.html\" %}}",
+        "{{% extends \"page.html\" %}}",
+        "{{% include \"../../../brique.toml\" %}}",
+    ] {
+        write_file(path_join(folder, "page.html"), wrong)?;
+        assert(get(a, "/page").status == 500);
+    }
+    return Ok();
+}
+
+fn person(name: String, more: Map<String, Json>) -> Map<String, Json> {
+    var all: Map<String, Json> = {
+        "name": Json::Text(name),
+        "age": Json::Int(30),
+        "level": Json::Text("low"),
+    };
+    for k in keys(more) {
+        all[k] = more[k];
+    }
+    return all;
+}
+
+fn test_records() -> Result<Unit, String> {
+    let db = app("records").database();
+    assert(len(db.all("people")?) == 0);
+    let city = db.add("cities", { "name": Json::Text("Likasi") })?;
+    let ada = db.add("people", person("Ada", { "city": Json::Int(city.id) }))?;
+    let bob = db.add("people", person("Bob", {}))?;
+    assert(ada.id == 1 && bob.id == 2);
+    assert(!bob.yes("member") && bob.number("city") == 0 && bob.text("born") == "");
+    db.change("people", 2, { "age": Json::Int(31), "born": Json::Text("1996-02-29") })?;
+    let changed = unwrap(db.find("people", 2)?);
+    assert(changed.number("age") == 31 && changed.text("name") == "Bob");
+    for wrong in [
+        { "age": Json::Text("x") },
+        { "level": Json::Text("medium") },
+        { "born": Json::Text("1997-02-29") },
+        { "city": Json::Int(9) },
+        { "name": Json::Null },
+        { "nothing": Json::Int(1) },
+    ] {
+        assert(is_err(db.change("people", 1, wrong)));
+    }
+    assert(unwrap(db.find("people", 1)?) == ada);
+    // somebody lives there
+    assert(is_err(db.remove("cities", 1)));
+    db.remove("people", 1)?;
+    db.remove("cities", 1)?;
+    // a number is not used twice
+    assert(db.add("cities", { "name": Json::Text("Goma") })?.id == 2);
+    assert(is_err(db.all("nobody")) && is_err(db.all("../../brique")));
+    return Ok();
+}
+
+fn with_cookie(a: kinshasa::App, request: kinshasa::Request, cookie: String) -> kinshasa::Response {
+    var r = request;
+    r.headers["cookie"] = cookie;
+    return a.answer(r);
+}
+
+fn test_the_panel() -> Result<Unit, String> {
+    let a = app("panel");
+    for address in ["/admin", "/admin/users", "/admin/data/people", "/admin/data/people/new"] {
+        assert(get(a, address).headers["Location"] == "/admin/login");
+    }
+    assert(contains(get(a, "/admin/login").body, "no account yet"));
+    kinshasa::create_user(a, "Ada", "long enough", true)?;
+    assert(is_err(kinshasa::create_user(a, "ada", "long enough", true)));
+    assert(is_err(kinshasa::create_user(a, "Bob", "short", true)));
+    assert(!contains(read_file(path_join(FOLDER, "panel/_accounts.json"))?, "long enough"));
+
+    let wrong = a.answer(kinshasa::form(a, "/admin/login", { "name": "Ada", "password": "no" }));
+    assert(wrong.status == 200 && !contains(wrong.headers, "Set-Cookie"));
+    let entered = a.answer(kinshasa::form(a, "/admin/login", { "name": "ada", "password": "long enough" }));
+    let cookie = entered.headers["Set-Cookie"];
+    assert(contains(cookie, "HttpOnly") && contains(cookie, "SameSite=Lax"));
+    let session = split(cookie, ";")[0];
+    assert(with_cookie(a, kinshasa::request(a, "GET", "/admin"), session).status == 200);
+    assert(with_cookie(a, kinshasa::request(a, "GET", "/admin"), "kinshasa=guess").status == 303);
+
+    let add = kinshasa::form(a, "/admin/data/cities/new", { "name": "<i>Boma</i>" });
+    assert(with_cookie(a, add, session).status == 303);
+    let list = with_cookie(a, kinshasa::request(a, "GET", "/admin/data/cities"), session).body;
+    assert(contains(list, "&lt;i&gt;Boma") && !contains(list, "<i>Boma"));
+    // the same form from another site
+    var foreign = kinshasa::form(a, "/admin/data/cities/1/delete", {});
+    foreign.headers["host"] = "shop.example";
+    foreign.headers["origin"] = "https://evil.example";
+    assert(with_cookie(a, foreign, session).status == 403);
+    foreign.headers["origin"] = "https://shop.example";
+    foreign.headers["sec-fetch-site"] = "cross-site";
+    assert(with_cookie(a, foreign, session).status == 403);
+    foreign.headers["sec-fetch-site"] = "same-origin";
+    assert(with_cookie(a, foreign, session).status == 303);
+    assert(len(a.database().all("cities")?) == 0);
+
+    // somebody who cannot use the panel
+    kinshasa::create_user(a, "Bob", "long enough", false)?;
+    let bob = a.answer(kinshasa::form(a, "/admin/login", { "name": "Bob", "password": "long enough" }));
+    let his = split(bob.headers["Set-Cookie"], ";")[0];
+    assert(with_cookie(a, kinshasa::request(a, "GET", "/admin"), his).status == 303);
+
+    // out: the cookie is worth nothing any more
+    with_cookie(a, kinshasa::form(a, "/admin/logout", {}), session);
+    assert(with_cookie(a, kinshasa::request(a, "GET", "/admin"), session).status == 303);
+    return Ok();
+}
+
+fn test_too_many_wrong_passwords() -> Result<Unit, String> {
+    let a = app("tries");
+    kinshasa::create_user(a, "Ada", "long enough", true)?;
+    for _ in 0..8 {
+        a.answer(kinshasa::form(a, "/admin/login", { "name": "Ada", "password": "guess" }));
+    }
+    let right = a.answer(kinshasa::form(a, "/admin/login", { "name": "Ada", "password": "long enough" }));
+    assert(!contains(right.headers, "Set-Cookie"));
+    return Ok();
+}
+
+fn test_files() -> Result<Unit, String> {
+    let folder = clean("files");
+    create_dir(folder)?;
+    write_file(path_join(folder, "a.css"), "a")?;
+    write_file(path_join(folder, ".secret"), "b")?;
+    let a = kinshasa::App::new("Files").files("/static", folder);
+    let found = get(a, "/static/a.css");
+    assert(found.status == 200 && starts_with(found.headers["Content-Type"], "text/css"));
+    for wrong in [
+        "/static/.secret",
+        "/static/../framework.bq",
+        "/static/%2e%2e/framework.bq",
+        "/static/..%2fframework.bq",
+        "/static/..%5cframework.bq",
+        "/static/",
+        "/static",
+        "/static//a.css",
+        "/static/a.css%00",
+    ] {
+        assert(get(a, wrong).status == 404);
+    }
+    return Ok();
+}

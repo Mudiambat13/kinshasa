@@ -1,0 +1,290 @@
+//! Un petit framework web : des routes, des modèles, des gabarits et un panneau d'administration.
+//!
+//! ```
+//! import kinshasa;
+//!
+//! fn home(request: kinshasa::Request) -> Result<kinshasa::Response, String> {
+//!     return kinshasa::html("<h1>Mbote !</h1>");
+//! }
+//!
+//! kinshasa::App::new("Mon site").get("/", home).start(8000);
+//! ```
+
+import accounts;
+import admin;
+import models;
+import server;
+import templates;
+import web;
+
+/// What a visitor asks for.
+pub struct Request {
+    method: String,
+    path: String,
+    /// What follows `?` in the address.
+    query: Map<String, String>,
+    /// What was written in a form.
+    form: Map<String, String>,
+    headers: Map<String, String>,
+    body: String,
+    /// The parts of the address named in the route, as `id` in `/articles/<id>`.
+    params: Map<String, String>,
+    /// Who logged in, if somebody did.
+    user: Option<accounts::User>,
+    app: App,
+}
+
+/// What the visitor receives.
+pub struct Response {
+    status: Int,
+    headers: Map<String, String>,
+    body: String,
+    /// Send this file instead of `body`, unless it is empty.
+    file: String,
+}
+
+/// An address and the function that answers it.
+pub struct Route {
+    method: String,
+    path: String,
+    handler: fn(Request) -> Result<Response, String>,
+}
+
+/// An application. Each method gives a new one, to write them one after another.
+pub struct App {
+    name: String,
+    routes: List<Route>,
+    models: List<models::Model>,
+    /// The folder of the data.
+    data: String,
+    /// The folder of the templates.
+    templates: String,
+    /// Addresses whose files are sent as they are, with their folders.
+    statics: List<(String, String)>,
+    with_admin: Bool,
+    english: Bool,
+    debugging: Bool,
+}
+
+impl App {
+    pub fn new(name: String) -> App {
+        return App {
+            name: name,
+            routes: [],
+            models: [],
+            data: "data",
+            templates: "templates",
+            statics: [],
+            with_admin: false,
+            english: false,
+            debugging: false,
+        };
+    }
+
+    /// Answers `method` at `path`. In a path, `<name>` stands for any part, and
+    /// `<int:name>` for a whole number.
+    pub fn route(
+        self,
+        method: String,
+        path: String,
+        handler: fn(Request) -> Result<Response, String>,
+    ) -> App {
+        var app = self;
+        let route = Route { method: to_upper(method), path: path, handler: handler };
+        app.routes = web::with(self.routes, route);
+        return app;
+    }
+
+    /// Answers the page at `path`.
+    pub fn get(self, path: String, handler: fn(Request) -> Result<Response, String>) -> App {
+        return self.route("GET", path, handler);
+    }
+
+    /// Answers a form sent to `path`.
+    pub fn post(self, path: String, handler: fn(Request) -> Result<Response, String>) -> App {
+        return self.route("POST", path, handler);
+    }
+
+    /// Keeps records of this kind.
+    pub fn model(self, model: models::Model) -> App {
+        var app = self;
+        app.models = web::with(self.models, model);
+        return app;
+    }
+
+    /// Adds the administration panel, at `/admin`.
+    pub fn admin(self) -> App {
+        var app = self;
+        app.with_admin = true;
+        return app;
+    }
+
+    /// Sends the files of `folder` at the addresses that start with `address`.
+    pub fn files(self, address: String, folder: String) -> App {
+        var app = self;
+        app.statics = web::with(self.statics, (address, folder));
+        return app;
+    }
+
+    /// Keeps the data in this folder instead of `data`.
+    pub fn data_in(self, folder: String) -> App {
+        var app = self;
+        app.data = folder;
+        return app;
+    }
+
+    /// Looks for the templates in this folder instead of `templates`.
+    pub fn templates_in(self, folder: String) -> App {
+        var app = self;
+        app.templates = folder;
+        return app;
+    }
+
+    /// Writes the panel and the messages in English instead of French.
+    pub fn in_english(self) -> App {
+        var app = self;
+        app.english = true;
+        return app;
+    }
+
+    /// Shows the reason of an error to the visitor: never on a public site.
+    pub fn debug(self) -> App {
+        var app = self;
+        app.debugging = true;
+        return app;
+    }
+
+    /// The records of the application.
+    pub fn database(self) -> models::Database {
+        return models::Database { folder: self.data, models: self.models, english: self.english };
+    }
+
+    /// What the application answers, without any network: for the tests.
+    pub fn answer(self, request: Request) -> Response {
+        return server::answer(self, request);
+    }
+
+    /// Serves the application on this computer, at `port`, until it is stopped.
+    ///
+    /// The arguments of the program change this: `0.0.0.0:80` is another address, and
+    /// `admin` creates somebody who can enter the panel.
+    pub fn start(self, port: Int) {
+        server::start(self, port);
+    }
+}
+
+impl Request {
+    /// The records of the application.
+    pub fn db(self) -> models::Database {
+        return self.app.database();
+    }
+
+    /// A part of the address named in the route; `""` if there is none.
+    pub fn param(self, name: String) -> String {
+        return web::value(self.params, name);
+    }
+
+    /// A part of the address written `<int:name>` in the route.
+    pub fn number(self, name: String) -> Int {
+        return unwrap_or(parse_int(self.param(name)), 0);
+    }
+
+    /// What was written in a field of a form, without the spaces around; `""` if it is
+    /// not there.
+    pub fn field(self, name: String) -> String {
+        return trim(web::value(self.form, name));
+    }
+
+    /// A page made from a template, with these values.
+    pub fn render(self, template: String, values: Map<String, Json>) -> Result<Response, String> {
+        var all = values;
+        all["app"] = Json::Text(self.app.name);
+        all["path"] = Json::Text(self.path);
+        all["user"] = match self.user {
+            Some(u) => Json::Text(u.name),
+            None => Json::Null,
+        };
+        return html(templates::render(self.app.templates, template, all)?);
+    }
+
+    /// Enters with a name and a password. The answer must be `then`, with the cookie of
+    /// the session; `None` if the name or the password is wrong.
+    pub fn log_in(self, name: String, password: String, then: Response) -> Result<Option<Response>, String> {
+        return accounts::log_in(self, name, password, then);
+    }
+
+    /// Forgets the session of this visitor.
+    pub fn log_out(self, then: Response) -> Result<Response, String> {
+        return accounts::log_out(self, then);
+    }
+}
+
+impl Response {
+    /// The same one with another status.
+    pub fn with_status(self, status: Int) -> Response {
+        var copy = self;
+        copy.status = status;
+        return copy;
+    }
+
+    /// The same one with one more header.
+    pub fn with_header(self, name: String, value: String) -> Response {
+        var copy = self;
+        copy.headers[name] = value;
+        return copy;
+    }
+}
+
+fn response(status: Int, kind: String, body: String) -> Response {
+    return Response { status: status, headers: { "Content-Type": kind }, body: body, file: "" };
+}
+
+/// A page.
+pub fn html(body: String) -> Result<Response, String> {
+    return Ok(response(200, "text/html; charset=utf-8", body));
+}
+
+/// Plain text.
+pub fn text(body: String) -> Result<Response, String> {
+    return Ok(response(200, "text/plain; charset=utf-8", body));
+}
+
+/// JSON, for another program.
+pub fn json(value: Json) -> Result<Response, String> {
+    return Ok(response(200, "application/json", json_text(value)));
+}
+
+/// Sends the visitor to another page, after a form for example.
+pub fn redirect(address: String) -> Result<Response, String> {
+    let empty = response(303, "text/plain; charset=utf-8", "");
+    // an address never holds a new line
+    let safe = replace(replace(address, "\n", ""), "\r", "");
+    return Ok(empty.with_header("Location", safe));
+}
+
+/// "There is no such page."
+pub fn not_found() -> Result<Response, String> {
+    return Ok(response(404, "text/html; charset=utf-8", ""));
+}
+
+/// Text that is safe inside HTML. Templates do it by themselves.
+pub fn escape(text: String) -> String {
+    return web::escape(text);
+}
+
+/// Creates an account; `admin` says if it can enter the panel. The `Err` is for people.
+pub fn create_user(app: App, name: String, password: String, admin: Bool) -> Result<Unit, String> {
+    return accounts::create(app, name, password, admin);
+}
+
+/// A request made by hand, for the tests.
+pub fn request(app: App, method: String, address: String) -> Request {
+    return web::request(app, method, address, {}, "");
+}
+
+/// A form sent by hand, for the tests.
+pub fn form(app: App, address: String, fields: Map<String, String>) -> Request {
+    let pairs = map(keys(fields), |k| url_encode(k) + "=" + url_encode(fields[k]));
+    let headers = { "content-type": "application/x-www-form-urlencoded" };
+    return web::request(app, "POST", address, headers, join(pairs, "&"));
+}

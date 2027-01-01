@@ -1,0 +1,259 @@
+//! Who can enter, and who has.
+//!
+//! Passwords are only kept as `password_hash` gives them. A session is a secret that the
+//! browser keeps in a cookie.
+
+import lib;
+import models;
+import web;
+
+const COOKIE: String = "kinshasa";
+/// How long a session lasts, in milliseconds.
+const SESSION: Int = 14 * 24 * 3600 * 1000;
+pub const SHORTEST: Int = 8;
+/// Wrong passwords in a row before a pause.
+const TRIES: Int = 8;
+const PAUSE: Int = 60 * 1000;
+
+pub struct User {
+    name: String,
+    /// Can this person use the panel?
+    admin: Bool,
+}
+
+struct Account {
+    user: User,
+    /// What `password_hash` gave.
+    password: String,
+    failures: Int,
+    /// Nobody can enter before this time.
+    closed_until: Int,
+}
+
+fn accounts_file(app: lib::App) -> String {
+    return path_join(app.data, "_accounts.json");
+}
+
+fn sessions_file(app: lib::App) -> String {
+    return path_join(app.data, "_sessions.json");
+}
+
+fn read_list(path: String) -> Result<List<Json>, String> {
+    if !file_exists(path) {
+        return Ok([]);
+    }
+    return json_list(json_parse(read_file(path)?)?, "");
+}
+
+fn read(app: lib::App) -> Result<List<Account>, String> {
+    var all: List<Account> = [];
+    for j in read_list(accounts_file(app))? {
+        push(all, Account {
+            user: User { name: json_string(j, "name")?, admin: json_bool(j, "admin")? },
+            password: json_string(j, "password")?,
+            failures: json_int(j, "failures")?,
+            closed_until: json_int(j, "closed_until")?,
+        });
+    }
+    return Ok(all);
+}
+
+fn write(app: lib::App, all: List<Account>) -> Result<Unit, String> {
+    create_dir(app.data)?;
+    let list = map(all, |a| Json::Object({
+        "name": Json::Text(a.user.name),
+        "admin": Json::Bool(a.user.admin),
+        "password": Json::Text(a.password),
+        "failures": Json::Int(a.failures),
+        "closed_until": Json::Int(a.closed_until),
+    }));
+    return models::write_whole(accounts_file(app), json_pretty(Json::List(list)));
+}
+
+/// Everybody who has an account.
+pub fn users(app: lib::App) -> Result<List<User>, String> {
+    return Ok(map(read(app)?, |a| a.user));
+}
+
+fn say(app: lib::App, french: String, english: String) -> String {
+    if app.english {
+        return english;
+    }
+    return french;
+}
+
+fn checked_password(app: lib::App, password: String) -> Result<Unit, String> {
+    if len(password) < SHORTEST {
+        return Err(say(
+            app,
+            "le mot de passe doit avoir au moins {SHORTEST} caractères",
+            "the password needs at least {SHORTEST} characters",
+        ));
+    }
+    return Ok();
+}
+
+/// Creates an account. The `Err` is for people.
+pub fn create(app: lib::App, wanted: String, password: String, admin: Bool) -> Result<Unit, String> {
+    let name = trim(wanted);
+    if name == "" || len(name) > 100 {
+        return Err(say(app, "il faut un nom", "a name is needed"));
+    }
+    checked_password(app, password)?;
+    let kept = await password_hash(password)?;
+    // read after the wait: somebody else may have changed it meanwhile
+    var all = read(app)?;
+    if any(all, |a| to_lower(a.user.name) == to_lower(name)) {
+        return Err(say(app, "ce nom est déjà pris", "this name is already used"));
+    }
+    let user = User { name: name, admin: admin };
+    push(all, Account { user: user, password: kept, failures: 0, closed_until: 0 });
+    return write(app, all);
+}
+
+/// Gives another password, and ends the sessions of this person.
+pub fn set_password(app: lib::App, name: String, password: String) -> Result<Unit, String> {
+    checked_password(app, password)?;
+    let kept = await password_hash(password)?;
+    var all = read(app)?;
+    for i in 0..len(all) {
+        if all[i].user.name == name {
+            all[i].password = kept;
+            all[i].failures = 0;
+            all[i].closed_until = 0;
+            write(app, all)?;
+            return end_sessions(app, name);
+        }
+    }
+    return Err(say(app, "ce compte n'existe pas", "there is no such account"));
+}
+
+/// Removes an account, but not the last one that can use the panel.
+pub fn remove_user(app: lib::App, name: String) -> Result<Unit, String> {
+    let all = read(app)?;
+    let rest = filter(all, |a| a.user.name != name);
+    if !any(rest, |a| a.user.admin) {
+        return Err(say(
+            app,
+            "il faut garder au moins un administrateur",
+            "at least one administrator must stay",
+        ));
+    }
+    write(app, rest)?;
+    return end_sessions(app, name);
+}
+
+/// The sessions that are not over: token, name and end of each one.
+fn sessions(app: lib::App) -> Result<List<(String, String, Int)>, String> {
+    var all: List<(String, String, Int)> = [];
+    for j in read_list(sessions_file(app))? {
+        let end = json_int(j, "end")?;
+        if end > now() {
+            push(all, (json_string(j, "token")?, json_string(j, "name")?, end));
+        }
+    }
+    return Ok(all);
+}
+
+fn write_sessions(app: lib::App, all: List<(String, String, Int)>) -> Result<Unit, String> {
+    create_dir(app.data)?;
+    let list = map(all, |s| Json::Object({
+        "token": Json::Text(s.0),
+        "name": Json::Text(s.1),
+        "end": Json::Int(s.2),
+    }));
+    return models::write_whole(sessions_file(app), json_pretty(Json::List(list)));
+}
+
+fn end_sessions(app: lib::App, name: String) -> Result<Unit, String> {
+    return write_sessions(app, filter(sessions(app)?, |s| s.1 != name));
+}
+
+/// Who sent this request, from the cookie of the session.
+pub fn user_of(request: lib::Request) -> Result<Option<User>, String> {
+    let token = web::cookie(request, COOKIE);
+    if token == "" {
+        return Ok(None);
+    }
+    for s in sessions(request.app)? {
+        if s.0 == token {
+            let name = s.1;
+            for u in users(request.app)? {
+                if u.name == name {
+                    return Ok(Some(u));
+                }
+            }
+        }
+    }
+    return Ok(None);
+}
+
+/// Is it the password of this person? Too many wrong ones close the account for a minute.
+fn verify(app: lib::App, name: String, password: String) -> Result<Option<User>, String> {
+    let known = filter(read(app)?, |a| to_lower(a.user.name) == to_lower(name));
+    if len(known) == 0 {
+        // as long as for a name that exists: the time must not tell
+        let _ = await password_hash(password + "-");
+        return Ok(None);
+    }
+    let account = known[0];
+    if account.closed_until > now() {
+        return Ok(None);
+    }
+    let good = await password_check(password, account.password)?;
+    var all = read(app)?;
+    for i in 0..len(all) {
+        if all[i].user.name == account.user.name && (!good || all[i].failures > 0) {
+            if good {
+                all[i].failures = 0;
+            } else {
+                all[i].failures += 1;
+                if all[i].failures >= TRIES {
+                    all[i].failures = 0;
+                    all[i].closed_until = now() + PAUSE;
+                }
+            }
+            write(app, all)?;
+            break;
+        }
+    }
+    if good {
+        return Ok(Some(account.user));
+    }
+    return Ok(None);
+}
+
+fn cookie(request: lib::Request, token: String, seconds: Int) -> String {
+    let secure = match web::value(request.headers, "x-forwarded-proto") {
+        "https" => "; Secure",
+        _ => "",
+    };
+    return "{COOKIE}={token}; Path=/; Max-Age={seconds}; HttpOnly; SameSite=Lax{secure}";
+}
+
+pub fn log_in(
+    request: lib::Request,
+    name: String,
+    password: String,
+    then: lib::Response,
+) -> Result<Option<lib::Response>, String> {
+    let app = request.app;
+    let found = verify(app, name, password)?;
+    if is_none(found) {
+        return Ok(None);
+    }
+    let user = unwrap(found);
+    let token = secret_token()?;
+    var all = sessions(app)?;
+    push(all, (token, user.name, now() + SESSION));
+    write_sessions(app, all)?;
+    return Ok(Some(then.with_header("Set-Cookie", cookie(request, token, SESSION / 1000))));
+}
+
+pub fn log_out(request: lib::Request, then: lib::Response) -> Result<lib::Response, String> {
+    let token = web::cookie(request, COOKIE);
+    if token != "" {
+        write_sessions(request.app, filter(sessions(request.app)?, |s| s.0 != token))?;
+    }
+    return Ok(then.with_header("Set-Cookie", cookie(request, "", 0)));
+}

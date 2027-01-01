@@ -1,0 +1,353 @@
+//! Templates: pages with places for values.
+//!
+//! - `{{ article.name }}` writes a value, and nothing in it can become HTML;
+//!   `{{ text|safe }}` writes HTML as it is. Other filters: `length`, `upper`, `lower`.
+//! - `{% for a in articles %}..{% else %}..{% endfor %}`
+//! - `{% if user %}..{% else %}..{% endif %}`, also with `not`, `==` and `!=`
+//! - `{% include "menu.html" %}`
+//! - `{% extends "base.html" %}` and `{% block content %}..{% endblock %}`
+
+import web;
+
+const DEEPEST: Int = 20;
+
+enum Piece {
+    Text(String),
+    Value(String),
+    Tag(String),
+}
+
+enum Node {
+    Text(String),
+    Value(String),
+    If(String, List<Node>, List<Node>),
+    For(String, String, List<Node>, List<Node>),
+    Block(String, List<Node>),
+    Include(String),
+}
+
+/// Text, values and tags, in order.
+fn pieces(source: String) -> Result<List<Piece>, String> {
+    var all: List<Piece> = [];
+    var first = true;
+    for part in split(source, "{{%") {
+        var rest = part;
+        if !first {
+            match web::cut(part, "%}}") {
+                Some((tag, after)) => {
+                    push(all, Piece::Tag(trim(tag)));
+                    rest = after;
+                }
+                None => { return Err("`{{%` without `%}}`"); }
+            }
+        }
+        first = false;
+        var start = true;
+        for bit in split(rest, "{{{{") {
+            var plain = bit;
+            if !start {
+                match web::cut(bit, "}}}}") {
+                    Some((value, after)) => {
+                        push(all, Piece::Value(trim(value)));
+                        plain = after;
+                    }
+                    None => { return Err("`{{{{` without `}}}}`"); }
+                }
+            }
+            start = false;
+            if plain != "" {
+                push(all, Piece::Text(plain));
+            }
+        }
+    }
+    return Ok(all);
+}
+
+fn words(tag: String) -> List<String> {
+    return filter(split(tag, " "), |w| w != "");
+}
+
+/// The text between the quotes of `include "a.html"`.
+fn quoted(text: String) -> Result<String, String> {
+    let t = trim(text);
+    if len(t) > 2 && starts_with(t, "\"") && ends_with(t, "\"") {
+        return Ok(substr(t, 1, len(t) - 2));
+    }
+    return Err("a name between quotes was expected, not `{t}`");
+}
+
+/// Nodes from `start` to a tag that ends them, which is given with what follows it.
+fn parse(all: List<Piece>, start: Int, depth: Int) -> Result<(List<Node>, Int, String), String> {
+    if depth > DEEPEST {
+        return Err("too many tags inside one another");
+    }
+    var nodes: List<Node> = [];
+    var at = start;
+    while at < len(all) {
+        let piece = all[at];
+        at += 1;
+        match piece {
+            Piece::Text(t) => { push(nodes, Node::Text(t)); }
+            Piece::Value(v) => { push(nodes, Node::Value(v)); }
+            Piece::Tag(tag) => {
+                let all_words = words(tag);
+                let name = match len(all_words) {
+                    0 => "",
+                    _ => all_words[0],
+                };
+                let rest = trim(substr(tag, len(name), len(tag) - len(name)));
+                if name == "if" || name == "for" {
+                    let (body, after, end) = parse(all, at, depth + 1)?;
+                    at = after;
+                    var other: List<Node> = [];
+                    var closed = end;
+                    if end == "else" {
+                        let (body, after, end) = parse(all, at, depth + 1)?;
+                        at = after;
+                        other = body;
+                        closed = end;
+                    }
+                    if closed != "end" + name {
+                        return Err("`{name} {rest}` has no `end{name}`");
+                    }
+                    if name == "if" {
+                        push(nodes, Node::If(rest, body, other));
+                    } else {
+                        if len(all_words) != 4 || all_words[2] != "in" {
+                            return Err("`for {rest}`: write `for one in all`");
+                        }
+                        push(nodes, Node::For(all_words[1], all_words[3], body, other));
+                    }
+                } else if name == "block" {
+                    let (body, after, end) = parse(all, at, depth + 1)?;
+                    at = after;
+                    if end != "endblock" {
+                        return Err("`block {rest}` has no `endblock`");
+                    }
+                    push(nodes, Node::Block(rest, body));
+                } else if name == "include" {
+                    push(nodes, Node::Include(quoted(rest)?));
+                } else if web::among(["else", "endif", "endfor", "endblock"], name) {
+                    return Ok((nodes, at, name));
+                } else {
+                    return Err("unknown tag `{tag}`");
+                }
+            }
+        }
+    }
+    return Ok((nodes, at, ""));
+}
+
+fn load(folder: String, name: String) -> Result<List<Piece>, String> {
+    if contains(name, "..") || starts_with(name, "/") || contains(name, "\\") || contains(name, ":") {
+        return Err("the template `{name}` must be in the folder `{folder}`");
+    }
+    return pieces(read_file(path_join(folder, name))?);
+}
+
+fn whole(pieces: List<Piece>) -> Result<List<Node>, String> {
+    let (nodes, _, end) = parse(pieces, 0, 0)?;
+    if end != "" {
+        return Err("`{end}` ends nothing");
+    }
+    return Ok(nodes);
+}
+
+/// The value at `path`, or `Null`: a page can ask for what is not there.
+fn look(values: Json, path: String) -> Json {
+    if starts_with(path, "\"") && ends_with(path, "\"") && len(path) > 1 {
+        return Json::Text(substr(path, 1, len(path) - 2));
+    }
+    match parse_int(path) {
+        Ok(n) => { return Json::Int(n); }
+        Err(_) => {}
+    }
+    return match path {
+        "true" => Json::Bool(true),
+        "false" => Json::Bool(false),
+        _ => unwrap_or(json_get(values, path), Json::Null),
+    };
+}
+
+fn text_of(value: Json) -> String {
+    return match value {
+        Json::Null => "",
+        Json::Text(t) => t,
+        other => json_text(other),
+    };
+}
+
+fn size(value: Json) -> Int {
+    return match value {
+        Json::List(l) => len(l),
+        Json::Object(o) => len(o),
+        Json::Text(t) => len(t),
+        _ => 0,
+    };
+}
+
+/// Nothing, zero and what is empty count as no.
+fn is_yes(value: Json) -> Bool {
+    return match value {
+        Json::Null => false,
+        Json::Bool(b) => b,
+        Json::Int(n) => n != 0,
+        Json::Float(x) => x != 0.0,
+        other => size(other) > 0,
+    };
+}
+
+fn holds(condition: String, values: Json) -> Bool {
+    for sign in ["==", "!="] {
+        match web::cut(condition, sign) {
+            Some((a, b)) => {
+                let same = look(values, trim(a)) == look(values, trim(b));
+                return same == (sign == "==");
+            }
+            None => {}
+        }
+    }
+    if starts_with(condition, "not ") {
+        return !is_yes(look(values, trim(substr(condition, 4, len(condition) - 4))));
+    }
+    return is_yes(look(values, condition));
+}
+
+fn write_value(expression: String, values: Json) -> Result<String, String> {
+    let parts = map(split(expression, "|"), |p| trim(p));
+    var value = look(values, parts[0]);
+    var safe = false;
+    for name in slice(parts, 1, len(parts) - 1) {
+        if name == "safe" {
+            safe = true;
+        } else if name == "length" {
+            value = Json::Int(size(value));
+        } else if name == "upper" {
+            value = Json::Text(to_upper(text_of(value)));
+        } else if name == "lower" {
+            value = Json::Text(to_lower(text_of(value)));
+        } else {
+            return Err("unknown filter `{name}`");
+        }
+    }
+    if safe {
+        return Ok(text_of(value));
+    }
+    return Ok(web::escape(text_of(value)));
+}
+
+fn write(
+    nodes: List<Node>,
+    folder: String,
+    values: Json,
+    blocks: Map<String, List<Node>>,
+    depth: Int,
+) -> Result<String, String> {
+    if depth > DEEPEST {
+        return Err("templates include one another without an end");
+    }
+    var out: List<String> = [];
+    for node in nodes {
+        match node {
+            Node::Text(t) => { push(out, t); }
+            Node::Value(v) => { push(out, write_value(v, values)?); }
+            Node::If(condition, yes, no) => {
+                let chosen = match holds(condition, values) {
+                    true => yes,
+                    false => no,
+                };
+                push(out, write(chosen, folder, values, blocks, depth + 1)?);
+            }
+            Node::For(name, list, body, empty) => {
+                let items = match look(values, list) {
+                    Json::List(l) => l,
+                    _ => [],
+                };
+                for item in items {
+                    push(out, write(body, folder, with(values, name, item), blocks, depth + 1)?);
+                }
+                if len(items) == 0 {
+                    push(out, write(empty, folder, values, blocks, depth + 1)?);
+                }
+            }
+            Node::Block(name, body) => {
+                let chosen = match contains(blocks, name) {
+                    true => blocks[name],
+                    false => body,
+                };
+                push(out, write(chosen, folder, values, blocks, depth + 1)?);
+            }
+            Node::Include(name) => {
+                let inside = whole(load(folder, name)?)?;
+                push(out, write(inside, folder, values, blocks, depth + 1)?);
+            }
+        }
+    }
+    return Ok(join(out, ""));
+}
+
+fn with(values: Json, name: String, value: Json) -> Json {
+    return match values {
+        Json::Object(o) => added(o, name, value),
+        other => other,
+    };
+}
+
+fn added(values: Map<String, Json>, name: String, value: Json) -> Json {
+    var all = values;
+    all[name] = value;
+    return Json::Object(all);
+}
+
+/// The page made from the template `name` of `folder`.
+pub fn render(folder: String, name: String, values: Map<String, Json>) -> Result<String, String> {
+    var blocks: Map<String, List<Node>> = {};
+    var current = name;
+    // from a page to what it extends; the page decides before what is around it
+    for _ in 0..DEEPEST {
+        let found = load(folder, current)?;
+        var base = "";
+        for piece in found {
+            match piece {
+                Piece::Tag(tag) => {
+                    if base == "" && starts_with(tag, "extends ") {
+                        base = quoted(substr(tag, 8, len(tag) - 8))?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if base == "" {
+            let nodes = of(current, whole(found))?;
+            return of(current, write(nodes, folder, Json::Object(values), blocks, 0));
+        }
+        let rest = filter(found, |p| !is_extends(p));
+        for node in of(current, whole(rest))? {
+            match node {
+                Node::Block(block, body) => {
+                    if !contains(blocks, block) {
+                        blocks[block] = body;
+                    }
+                }
+                _ => {}
+            }
+        }
+        current = base;
+    }
+    return Err("templates extend one another without an end");
+}
+
+/// The same result, and an error says in which template.
+fn of<T>(name: String, result: Result<T, String>) -> Result<T, String> {
+    return match result {
+        Ok(v) => Ok(v),
+        Err(why) => Err("`{name}`: {why}"),
+    };
+}
+
+fn is_extends(piece: Piece) -> Bool {
+    return match piece {
+        Piece::Tag(tag) => starts_with(tag, "extends "),
+        _ => false,
+    };
+}

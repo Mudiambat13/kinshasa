@@ -1,0 +1,412 @@
+//! Models: what an application keeps, and the database that keeps it.
+//!
+//! Each model has a file in the folder of the data, in JSON. It suits thousands of
+//! records, and one program at a time.
+
+import web;
+
+/// What a field holds.
+pub enum Kind {
+    Text,
+    LongText,
+    Number,
+    Decimal,
+    YesNo,
+    Date,
+    /// One of these texts.
+    Choice(List<String>),
+    /// The number of a record of this model.
+    Link(String),
+}
+
+pub struct Field {
+    name: String,
+    /// What people read.
+    label: String,
+    kind: Kind,
+    required: Bool,
+}
+
+impl Field {
+    /// It can be left empty.
+    pub fn optional(self) -> Field {
+        var copy = self;
+        copy.required = false;
+        return copy;
+    }
+
+    /// What people read instead of the name.
+    pub fn labelled(self, label: String) -> Field {
+        var copy = self;
+        copy.label = label;
+        return copy;
+    }
+}
+
+fn field(name: String, kind: Kind) -> Field {
+    return Field { name: name, label: name, kind: kind, required: true };
+}
+
+/// A line of text.
+pub fn text(name: String) -> Field {
+    return field(name, Kind::Text);
+}
+
+/// Several lines of text.
+pub fn long_text(name: String) -> Field {
+    return field(name, Kind::LongText);
+}
+
+/// A whole number.
+pub fn number(name: String) -> Field {
+    return field(name, Kind::Number);
+}
+
+/// A number with a decimal part.
+pub fn decimal(name: String) -> Field {
+    return field(name, Kind::Decimal);
+}
+
+/// Yes or no.
+pub fn yes_no(name: String) -> Field {
+    return field(name, Kind::YesNo);
+}
+
+/// A day, written `2027-01-31`.
+pub fn date(name: String) -> Field {
+    return field(name, Kind::Date);
+}
+
+/// One text among several.
+pub fn choice(name: String, among: List<String>) -> Field {
+    return field(name, Kind::Choice(among));
+}
+
+/// A record of another model.
+pub fn link(name: String, model: String) -> Field {
+    return field(name, Kind::Link(model));
+}
+
+pub struct Model {
+    /// Its name in the program and in the addresses.
+    name: String,
+    /// What people read, in the plural.
+    label: String,
+    fields: List<Field>,
+}
+
+/// What the application keeps. The first field is how people recognize a record.
+pub fn model(name: String, label: String, fields: List<Field>) -> Model {
+    assert(len(fields) > 0, "a model needs at least one field");
+    for c in chars(name) {
+        let plain = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+        assert(plain, "the name of a model has only a-z, 0-9 and _");
+    }
+    assert(name != "", "a model needs a name");
+    return Model { name: name, label: label, fields: fields };
+}
+
+pub struct Record {
+    id: Int,
+    values: Map<String, Json>,
+}
+
+impl Record {
+    /// The value of a field as people read it; `""` if it has none.
+    pub fn text(self, name: String) -> String {
+        if !contains(self.values, name) {
+            return "";
+        }
+        return match self.values[name] {
+            Json::Null => "",
+            Json::Text(t) => t,
+            Json::Bool(b) => to_string(b),
+            Json::Int(n) => to_string(n),
+            Json::Float(x) => to_string(x),
+            other => json_text(other),
+        };
+    }
+
+    /// A whole number, or the number of a linked record; 0 if it has none.
+    pub fn number(self, name: String) -> Int {
+        if !contains(self.values, name) {
+            return 0;
+        }
+        return unwrap_or(json_int(self.values[name], ""), 0);
+    }
+
+    pub fn decimal(self, name: String) -> Float {
+        if !contains(self.values, name) {
+            return 0.0;
+        }
+        return unwrap_or(json_float(self.values[name], ""), 0.0);
+    }
+
+    pub fn yes(self, name: String) -> Bool {
+        return contains(self.values, name) && self.values[name] == Json::Bool(true);
+    }
+
+    /// For a template, or for another program. `id` is there too.
+    pub fn json(self) -> Json {
+        var all = self.values;
+        all["id"] = Json::Int(self.id);
+        return Json::Object(all);
+    }
+}
+
+/// Several records, for a template.
+pub fn list(records: List<Record>) -> Json {
+    return Json::List(map(records, |r| r.json()));
+}
+
+pub struct Database {
+    folder: String,
+    models: List<Model>,
+    english: Bool,
+}
+
+/// What a file holds.
+struct Table {
+    next: Int,
+    records: List<Record>,
+}
+
+/// Writes a file in one step: a power cut leaves the old one or the new one.
+pub fn write_whole(path: String, text: String) -> Result<Unit, String> {
+    let new = path + ".new";
+    write_file(new, text)?;
+    return rename(new, path);
+}
+
+fn read_table(path: String) -> Result<Table, String> {
+    if !file_exists(path) {
+        return Ok(Table { next: 1, records: [] });
+    }
+    let all = match json_parse(read_file(path)?) {
+        Ok(j) => j,
+        Err(why) => Json::Text(why),
+    };
+    match all {
+        Json::Text(why) => { return Err("`{path}`: {why}"); }
+        _ => {}
+    }
+    var records: List<Record> = [];
+    for one in json_list(all, "records")? {
+        match one {
+            Json::Object(values) => {
+                var rest = values;
+                remove(rest, "id");
+                push(records, Record { id: json_int(one, "id")?, values: rest });
+            }
+            _ => { return Err("`{path}`: a record is not an object"); }
+        }
+    }
+    return Ok(Table { next: json_int(all, "next")?, records: records });
+}
+
+impl Database {
+    pub fn model(self, name: String) -> Result<Model, String> {
+        for m in self.models {
+            if m.name == name {
+                return Ok(m);
+            }
+        }
+        return Err("there is no model `{name}`");
+    }
+
+    fn path(self, model: String) -> Result<String, String> {
+        // the name becomes a file: only one of those the program declares
+        return Ok(path_join(self.folder, self.model(model)?.name + ".json"));
+    }
+
+    fn write(self, model: String, table: Table) -> Result<Unit, String> {
+        create_dir(self.folder)?;
+        let all = Json::Object({ "next": Json::Int(table.next), "records": list(table.records) });
+        return write_whole(self.path(model)?, json_pretty(all));
+    }
+
+    /// Every record, the oldest first.
+    pub fn all(self, model: String) -> Result<List<Record>, String> {
+        return Ok(read_table(self.path(model)?)?.records);
+    }
+
+    pub fn find(self, model: String, id: Int) -> Result<Option<Record>, String> {
+        for r in self.all(model)? {
+            if r.id == id {
+                return Ok(Some(r));
+            }
+        }
+        return Ok(None);
+    }
+
+    /// Keeps a new record. The `Err` says what is wrong with the values.
+    pub fn add(self, model: String, values: Map<String, Json>) -> Result<Record, String> {
+        let good = self.complete(model, values)?;
+        var table = read_table(self.path(model)?)?;
+        let record = Record { id: table.next, values: good };
+        table.records = web::with(table.records, record);
+        table.next += 1;
+        self.write(model, table)?;
+        return Ok(record);
+    }
+
+    /// Changes the fields that `values` has; the others stay.
+    pub fn change(self, model: String, id: Int, values: Map<String, Json>) -> Result<Record, String> {
+        var table = read_table(self.path(model)?)?;
+        for i in 0..len(table.records) {
+            if table.records[i].id == id {
+                var all = table.records[i].values;
+                for k in keys(values) {
+                    all[k] = values[k];
+                }
+                let record = Record { id: id, values: self.complete(model, all)? };
+                table.records[i] = record;
+                self.write(model, table)?;
+                return Ok(record);
+            }
+        }
+        return Err("there is no record {id} in `{model}`");
+    }
+
+    /// Forgets a record, unless another one is linked to it.
+    pub fn remove(self, model: String, id: Int) -> Result<Unit, String> {
+        for m in self.models {
+            for f in m.fields {
+                if f.kind == Kind::Link(model) {
+                    let name = f.name;
+                    if any(self.all(m.name)?, |r| r.number(name) == id) {
+                        return Err(self.say(
+                            "un élément de « {m.label} » en a besoin",
+                            "something in \"{m.label}\" needs it",
+                        ));
+                    }
+                }
+            }
+        }
+        var table = read_table(self.path(model)?)?;
+        table.records = filter(table.records, |r| r.id != id);
+        return self.write(model, table);
+    }
+
+    fn say(self, french: String, english: String) -> String {
+        if self.english {
+            return english;
+        }
+        return french;
+    }
+
+    /// The values with nothing missing, or the first thing that is wrong.
+    fn complete(self, model: String, values: Map<String, Json>) -> Result<Map<String, Json>, String> {
+        let m = self.model(model)?;
+        for name in keys(values) {
+            if !any(m.fields, |f| f.name == name) {
+                return Err("`{model}` has no field `{name}`");
+            }
+        }
+        var all: Map<String, Json> = {};
+        for f in m.fields {
+            let given = match contains(values, f.name) {
+                true => values[f.name],
+                false => Json::Null,
+            };
+            let value = match (f.kind, given) {
+                (Kind::YesNo, Json::Null) => Json::Bool(false),
+                (_, v) => v,
+            };
+            match self.problem(f, value)? {
+                Some(why) => { return Err("{f.label} : {why}"); }
+                None => {}
+            }
+            all[f.name] = value;
+        }
+        return Ok(all);
+    }
+
+    /// What is wrong with a value, for people.
+    fn problem(self, f: Field, value: Json) -> Result<Option<String>, String> {
+        match value {
+            Json::Null => {
+                if f.required {
+                    return Ok(Some(self.say("il faut remplir ce champ", "this field is needed")));
+                }
+                return Ok(None);
+            }
+            _ => {}
+        }
+        let wrong = match (f.kind, value) {
+            (Kind::Text, Json::Text(t)) => match t == "" && f.required {
+                true => self.say("il faut remplir ce champ", "this field is needed"),
+                false => "",
+            },
+            (Kind::LongText, Json::Text(t)) => match t == "" && f.required {
+                true => self.say("il faut remplir ce champ", "this field is needed"),
+                false => "",
+            },
+            (Kind::Number, Json::Int(_)) => "",
+            (Kind::Decimal, Json::Float(_)) => "",
+            (Kind::Decimal, Json::Int(_)) => "",
+            (Kind::YesNo, Json::Bool(_)) => "",
+            (Kind::Date, Json::Text(t)) => match len(t) == 10 && is_ok(parse_date(t)) {
+                true => "",
+                false => self.say("une date s'écrit 2027-01-31", "a date is written 2027-01-31"),
+            },
+            (Kind::Choice(among), Json::Text(t)) => match web::among(among, t) {
+                true => "",
+                false => self.say("ce choix n'existe pas", "there is no such choice"),
+            },
+            (Kind::Link(other), Json::Int(id)) => match is_some(self.find(other, id)?) {
+                true => "",
+                false => self.say("cet élément n'existe pas", "there is no such record"),
+            },
+            (Kind::Number, _) => self.say("il faut un nombre entier", "a whole number is needed"),
+            (Kind::Decimal, _) => self.say("il faut un nombre", "a number is needed"),
+            _ => self.say("cette valeur ne convient pas", "this value does not fit"),
+        };
+        if wrong == "" {
+            return Ok(None);
+        }
+        return Ok(Some(wrong));
+    }
+
+    /// The values of a form, and what is wrong with each field that is not right.
+    pub fn read_form(
+        self,
+        model: String,
+        form: Map<String, String>,
+    ) -> Result<(Map<String, Json>, Map<String, String>), String> {
+        var values: Map<String, Json> = {};
+        var problems: Map<String, String> = {};
+        for f in self.model(model)?.fields {
+            let written = web::value(form, f.name);
+            let short = trim(written);
+            let value = match f.kind {
+                Kind::YesNo => Json::Bool(short != ""),
+                Kind::LongText => match short == "" {
+                    true => Json::Null,
+                    false => Json::Text(replace(written, "\r\n", "\n")),
+                },
+                Kind::Number | Kind::Link(_) => match (short, parse_int(short)) {
+                    ("", _) => Json::Null,
+                    (_, Ok(n)) => Json::Int(n),
+                    (_, Err(_)) => Json::Text(short),
+                },
+                // a comma is usual in French
+                Kind::Decimal => match (short, json_parse(replace(short, ",", "."))) {
+                    ("", _) => Json::Null,
+                    (_, Ok(Json::Int(n))) => Json::Float(to_float(n)),
+                    (_, Ok(Json::Float(x))) => Json::Float(x),
+                    _ => Json::Text(short),
+                },
+                _ => match short == "" {
+                    true => Json::Null,
+                    false => Json::Text(short),
+                },
+            };
+            match self.problem(f, value)? {
+                Some(why) => { problems[f.name] = why; }
+                None => { values[f.name] = value; }
+            }
+        }
+        return Ok((values, problems));
+    }
+}

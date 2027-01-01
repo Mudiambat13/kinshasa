@@ -1,0 +1,265 @@
+//! From a request to its answer, and the network around it.
+
+import accounts;
+import admin;
+import lib;
+import web;
+
+fn say(app: lib::App, french: String, english: String) -> String {
+    if app.english {
+        return english;
+    }
+    return french;
+}
+
+/// A page for an error, without any template: it must always work.
+fn page(app: lib::App, status: Int, title: String, text: String) -> lib::Response {
+    let language = say(app, "fr", "en");
+    let body = """
+    <!doctype html>
+    <html lang="{language}">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width">
+    <title>{title}</title>
+    <style>
+      body {{ font: 1.05rem/1.5 system-ui, sans-serif; margin: 15vh auto; max-width: 34rem; padding: 0 1.2rem }}
+      b {{ font-size: 3rem; color: #0a5bb5 }}
+    </style>
+    <b>{status}</b>
+    <h1>{title}</h1>
+    <p>{web::escape(text)}</p>
+    </html>
+    """;
+    let headers = { "Content-Type": "text/html; charset=utf-8" };
+    return lib::Response { status: status, headers: headers, body: body, file: "" };
+}
+
+/// A browser says where a form comes from. Another site must not send one in the name of
+/// somebody who is logged in here.
+fn from_elsewhere(request: lib::Request) -> Bool {
+    if web::among(["GET", "HEAD", "OPTIONS"], request.method) {
+        return false;
+    }
+    let site = web::value(request.headers, "sec-fetch-site");
+    if site != "" {
+        return site != "same-origin" && site != "none";
+    }
+    let origin = web::value(request.headers, "origin");
+    if origin == "" {
+        return false; // not a browser
+    }
+    return match web::cut(origin, "://") {
+        Some((_, host)) => to_lower(host) != to_lower(web::value(request.headers, "host")),
+        None => true,
+    };
+}
+
+/// The file at this address, if it is in one of the folders of the application.
+fn static_file(request: lib::Request) -> Option<String> {
+    for pair in request.app.statics {
+        let (address, folder) = pair;
+        let start = address + "/";
+        if starts_with(request.path, start) {
+            var path = folder;
+            for part in split(substr(request.path, len(start), len(request.path) - len(start)), "/") {
+                let name = unwrap_or(url_decode(part), "");
+                // nothing hidden, and nothing outside the folder
+                let wrong = name == "" || starts_with(name, ".") || contains(name, "/")
+                || contains(name, "\\") || contains(name, ":") || contains(name, "\0");
+                if wrong {
+                    return None;
+                }
+                path = path_join(path, name);
+            }
+            if file_exists(path) && !is_dir(path) {
+                return Some(path);
+            }
+        }
+    }
+    return None;
+}
+
+fn find_answer(request: lib::Request) -> Result<lib::Response, String> {
+    let app = request.app;
+    if app.with_admin && (request.path == "/admin" || starts_with(request.path, "/admin/")) {
+        return admin::answer(request);
+    }
+    let method = match request.method {
+        "HEAD" => "GET",
+        m => m,
+    };
+    var other_method = false;
+    for route in app.routes {
+        match web::matches(route.path, request.path) {
+            Some(params) => {
+                if route.method == method {
+                    var full = request;
+                    full.params = params;
+                    return (route.handler)(full);
+                }
+                other_method = true;
+            }
+            None => {}
+        }
+    }
+    if method == "GET" {
+        match static_file(request) {
+            Some(path) => {
+                let headers = {
+                    "Content-Type": web::type_of(path),
+                    "Cache-Control": "public, max-age=300",
+                };
+                return Ok(lib::Response { status: 200, headers: headers, body: "", file: path });
+            }
+            None => {}
+        }
+    }
+    if other_method {
+        let title = say(app, "Méthode refusée", "Method not allowed");
+        return Ok(page(app, 405, title, request.method + " " + request.path));
+    }
+    return lib::not_found();
+}
+
+fn with_user(request: lib::Request) -> Result<lib::Response, String> {
+    var full = request;
+    full.user = accounts::user_of(request)?;
+    return find_answer(full);
+}
+
+pub fn answer(app: lib::App, request: lib::Request) -> lib::Response {
+    if from_elsewhere(request) {
+        let text = say(
+            app,
+            "Ce formulaire vient d'un autre site.",
+            "This form comes from another site.",
+        );
+        return page(app, 403, say(app, "Refusé", "Refused"), text);
+    }
+    // whatever a page does, the others must go on
+    let given = match attempt(|| with_user(request)) {
+        Ok(r) => r,
+        Err(why) => Err(why),
+    };
+    var response = match given {
+        Ok(r) => r,
+        Err(why) => failed(app, request, why),
+    };
+    if response.status == 404 && response.body == "" && response.file == "" {
+        let title = say(app, "Page introuvable", "Page not found");
+        response = page(app, 404, title, request.path);
+    }
+    if !contains(response.headers, "X-Content-Type-Options") {
+        response.headers["X-Content-Type-Options"] = "nosniff";
+    }
+    return response;
+}
+
+fn failed(app: lib::App, request: lib::Request, why: String) -> lib::Response {
+    print("ERROR {request.method} {request.path}: {why}");
+    let hidden = say(app, "Une erreur est survenue.", "Something went wrong.");
+    let text = match app.debugging {
+        true => why,
+        false => hidden,
+    };
+    return page(app, 500, say(app, "Erreur", "Error"), text);
+}
+
+async fn serve(app: lib::App, visitor: Connection) {
+    let start = clock();
+    match await http_read(visitor) {
+        Ok((method, path, query, headers, body)) => {
+            let address = match query {
+                "" => path,
+                _ => path + "?" + query,
+            };
+            let response = answer(app, web::request(app, method, address, headers, body));
+            var sent = false;
+            var status = response.status;
+            if response.file != "" {
+                sent = is_ok(await http_send_file(visitor, status, response.headers, response.file));
+            } else {
+                sent = is_ok(await http_reply(visitor, status, response.headers, response.body));
+            }
+            if !sent {
+                // the headers or the file were wrong, or the visitor has left
+                status = 500;
+                let _ = await http_reply(visitor, 500, {}, say(app, "Erreur", "Error"));
+            }
+            let (_, _, _, hour, minute, second) = date_parts(now());
+            let time = "{two(hour)}:{two(minute)}:{two(second)}";
+            // a path cannot write another line here
+            let shown = replace(replace(path, "\n", " "), "\r", " ");
+            print("{time} {method} {shown} {status} {clock() - start} ms");
+        }
+        Err(_) => { close(visitor); }
+    }
+}
+
+fn two(n: Int) -> String {
+    if n < 10 {
+        return "0{n}";
+    }
+    return "{n}";
+}
+
+/// Creates somebody who can enter the panel, by asking in the terminal.
+fn create_admin(app: lib::App) -> Result<Unit, String> {
+    print(say(app, "Nom :", "Name:"));
+    let name = read_line()?;
+    print(say(app, "Mot de passe (il sera visible ici) :", "Password (it will be visible here):"));
+    let password = read_line()?;
+    accounts::create(app, name, password, true)?;
+    print(say(app, "« {trim(name)} » peut entrer sur /admin.", "\"{trim(name)}\" can enter at /admin."));
+    return Ok();
+}
+
+fn stop(why: String) {
+    print(why);
+    exit(1);
+}
+
+pub fn start(app: lib::App, port: Int) {
+    var host = "127.0.0.1";
+    var at = port;
+    if len(args()) > 0 {
+        let word = args()[0];
+        if word == "admin" {
+            match create_admin(app) {
+                Ok(_) => {}
+                Err(why) => { stop(why); }
+            }
+            return;
+        }
+        let (given_host, given_port) = unwrap_or(web::cut(word, ":"), (host, word));
+        host = given_host;
+        at = unwrap_or(parse_int(given_port), -1);
+        if at < 0 || at > 65535 {
+            stop(say(
+                app,
+                "Écrivez `admin`, un port comme 8000, ou une adresse comme 0.0.0.0:8000.",
+                "Write `admin`, a port such as 8000, or an address such as 0.0.0.0:8000.",
+            ));
+        }
+    }
+    match tcp_listen(host, at) {
+        Ok(listener) => { listen(app, listener, host); }
+        Err(why) => { stop(why); }
+    }
+}
+
+fn listen(app: lib::App, listener: Listener, host: String) {
+    print("{app.name} : http://{host}:{local_port(listener)}");
+    loop {
+        match await tcp_accept(listener) {
+            Ok(visitor) => {
+                // not awaited: the next visitor does not wait for this one
+                let _ = serve(app, visitor);
+            }
+            Err(why) => {
+                print(why);
+                await sleep(200);
+            }
+        }
+    }
+}

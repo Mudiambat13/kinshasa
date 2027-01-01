@@ -1,0 +1,27 @@
+//! Ce que le site garde.
+
+import kinshasa::models;
+
+pub fn categories() -> models::Model {
+    return models::model("categories", "Catégories", [models::text("nom").labelled("Nom")]);
+}
+
+pub fn articles() -> models::Model {
+    return models::model("articles", "Articles", [
+        models::text("nom").labelled("Nom"),
+        models::number("prix").labelled("Prix (FC)"),
+        models::link("categorie", "categories").labelled("Catégorie"),
+        models::yes_no("en_stock").labelled("En stock"),
+        models::long_text("description").labelled("Description").optional(),
+    ]);
+}
+
+pub fn commandes() -> models::Model {
+    return models::model("commandes", "Commandes", [
+        models::text("client").labelled("Client"),
+        models::text("telephone").labelled("Téléphone"),
+        models::link("article", "articles").labelled("Article"),
+        models::number("quantite").labelled("Quantité"),
+        models::choice("etat", ["reçue", "livrée", "annulée"]).labelled("État"),
+    ]);
+}
