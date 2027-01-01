@@ -530,3 +530,70 @@ fn test_the_files_of_version_0_1_0() -> Result<Unit, String> {
     assert(!file_exists(path_join(folder, "cities.json")) && file_exists(path_join(folder, "cities.json.old")));
     return Ok();
 }
+
+/// An image with one pixel, which a text can hold.
+fn gif(folder: String) -> Result<String, String> {
+    create_dir(folder)?;
+    let path = path_join(folder, "a.gif");
+    let size = from_chars([to_char(1), to_char(0), to_char(1), to_char(0)]);
+    write_file(path, "GIF89a" + size + ";")?;
+    return Ok(path);
+}
+
+fn shop() -> kinshasa::App {
+    return app("images").model(models::model("goods", "Goods", [
+        models::text("name").unique(),
+        models::image("photo"),
+        models::image("back").optional(),
+    ]));
+}
+
+fn test_images() -> Result<Unit, String> {
+    clean("images/images");
+    let a = shop();
+    let folder = path_join(FOLDER, "images/images");
+    let stored = || len(unwrap_or(list_dir(folder), []));
+    kinshasa::create_user(a, "Ada", "long enough", true)?;
+    let ada = enter(a, "Ada", "long enough", "");
+    let image = gif(path_join(FOLDER, "images-sent"))?;
+    let text = path_join(FOLDER, "images-sent/evil.png");
+    write_file(text, "<script>alert(1)</script>")?;
+    let send = |address: String, fields: Map<String, String>, files: Map<String, String>| {
+        var request = kinshasa::form(a, address, fields);
+        for field in keys(files) {
+            request = request.with_file(field, files[field]);
+        }
+        return with_cookie(a, request, ada);
+    };
+    let new = "/admin/data/goods/new";
+    assert(contains(send(new, { "name": "x" }, {}).body, "an image is needed"));
+    assert(contains(send(new, { "name": "x" }, { "photo": text }).body, "not a JPEG, PNG, GIF or WebP"));
+    // the good one is not kept without the other
+    assert(send(new, { "name": "x" }, { "photo": image, "back": text }).status == 200);
+    assert(stored() == 0 && a.database().query("goods").count()? == 0);
+    assert(send(new, { "name": "salt" }, { "photo": image, "back": image }).status == 303);
+    assert(send(new, { "name": "salt" }, { "photo": image }).status == 200);
+    assert(stored() == 2);
+
+    let salt = unwrap(a.database().find("goods", 1)?);
+    let address = salt.text("photo");
+    let seen = get(a, address);
+    assert(seen.status == 200 && seen.headers["Content-Type"] == "image/gif");
+    assert(contains(seen.headers["Content-Security-Policy"], "sandbox"));
+    for wrong in ["/media/", "/media/../site.db", "/media/..%2fsite.db", "/media/a.gif", replace(address, ".gif", ".png"), address + "/"] {
+        assert(get(a, wrong).status == 404);
+    }
+    // without a new file, the old one stays
+    assert(send("/admin/data/goods/1", { "name": "sea salt" }, {}).status == 303);
+    assert(unwrap(a.database().find("goods", 1)?).text("photo") == address && stored() == 2);
+    assert(send("/admin/data/goods/1", { "name": "salt", "remove_back": "1", "remove_photo": "1" }, {}).status == 303);
+    assert(unwrap(a.database().find("goods", 1)?).text("back") == "" && stored() == 1);
+    assert(send("/admin/data/goods/1", { "name": "salt" }, { "photo": image }).status == 303);
+    assert(get(a, address).status == 404 && stored() == 1);
+    // an address is not chosen by hand
+    assert(is_err(a.database().change("goods", 1, { "photo": Json::Text("https://evil.example/a.gif") })));
+    assert(a.database().query("goods").search("media").count()? == 0);
+    assert(send("/admin/data/goods/1/delete", {}, {}).status == 303);
+    assert(stored() == 0);
+    return Ok();
+}

@@ -10,3 +10,5 @@ main { max-width: 46rem; margin: auto; padding: 1.2rem }
 label { display: block; margin-bottom: .8rem }
 input { display: block; font: inherit; padding: .45rem; width: 100%; max-width: 20rem; box-sizing: border-box }
 button { font: inherit; background: #14663a; color: #fff; border: 0; border-radius: .4rem; padding: .6rem 1.2rem }
+img { display: block; max-width: 100%; border-radius: .4rem }
+.article img { width: 100%; height: 9rem; object-fit: cover; margin-bottom: .6rem }

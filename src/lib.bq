@@ -12,6 +12,7 @@
 
 import accounts;
 import admin;
+import media;
 import models;
 import server;
 import templates;
@@ -25,6 +26,8 @@ pub struct Request {
     query: Map<String, String>,
     /// What was written in a form.
     form: Map<String, String>,
+    /// The files chosen in a form, by field. They are deleted after the answer.
+    files: Map<String, media::Upload>,
     headers: Map<String, String>,
     body: String,
     /// The parts of the address named in the route, as `id` in `/articles/<id>`.
@@ -66,6 +69,8 @@ pub struct App {
     with_admin: Bool,
     english: Bool,
     debugging: Bool,
+    /// Bytes in a form with files; 0 to refuse files.
+    largest: Int,
     /// Requests that one visitor can send in a minute; 0 for no limit.
     limit: Int,
     proxied: Bool,
@@ -89,6 +94,7 @@ impl App {
             with_admin: false,
             english: false,
             debugging: false,
+            largest: 0,
             limit: 600,
             proxied: false,
             policy: POLICY,
@@ -124,6 +130,9 @@ impl App {
     pub fn model(self, model: models::Model) -> App {
         var app = self;
         app.models = web::with(self.models, model);
+        if app.largest == 0 && any(model.fields, |f| f.kind == models::Kind::Image) {
+            app.largest = 10 * 1024 * 1024;
+        }
         return app;
     }
 
@@ -166,6 +175,14 @@ impl App {
     pub fn debug(self) -> App {
         var app = self;
         app.debugging = true;
+        return app;
+    }
+
+    /// Accepts forms with files, up to this many megabytes (1 to 100) for each form. A model
+    /// with an image already accepts 10.
+    pub fn uploads(self, megabytes: Int) -> App {
+        var app = self;
+        app.largest = min(max(megabytes, 1), 100) * 1024 * 1024;
         return app;
     }
 
@@ -238,6 +255,24 @@ impl Request {
     /// not there.
     pub fn field(self, name: String) -> String {
         return trim(web::value(self.form, name));
+    }
+
+    /// Keeps the image chosen in a field of a form, and gives its address for a record;
+    /// `None` if no file was chosen. The `Err` is for people. What a phone hides in a photo,
+    /// such as the place where it was taken, is not kept.
+    pub fn image(self, name: String) -> Result<Option<String>, String> {
+        if !contains(self.files, name) {
+            return Ok(None);
+        }
+        return Ok(Some(media::keep(self.app, self.files[name])?));
+    }
+
+    /// The same request with this file in a field, for the tests.
+    pub fn with_file(self, field: String, path: String) -> Request {
+        var copy = self;
+        let size = unwrap(file_size(path));
+        copy.files[field] = media::Upload { name: path_name(path), path: path, size: size };
+        return copy;
     }
 
     /// A page made from a template, with these values.

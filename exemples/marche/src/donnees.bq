@@ -11,6 +11,7 @@ pub fn articles() -> models::Model {
         models::text("nom").labelled("Nom"),
         models::number("prix").labelled("Prix (FC)"),
         models::link("categorie", "categories").labelled("Catégorie"),
+        models::image("photo").labelled("Photo").optional(),
         models::yes_no("en_stock").labelled("En stock"),
         models::long_text("description").labelled("Description").optional(),
     ]);

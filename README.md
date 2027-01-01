@@ -22,7 +22,7 @@ stone add kinshasa
 brique run --allow-fs --allow-net
 ```
 
-Il faut BRIQUE 0.18.0 ou plus récent.
+Il faut BRIQUE 0.19.0 ou plus récent.
 
 ## Le panneau d'administration
 
@@ -86,6 +86,7 @@ erreur à l'exécution aussi.
 | `number`, `decimal` | un nombre entier, ou à virgule |
 | `yes_no`, `date` | oui ou non, un jour |
 | `choice("etat", ["reçue", "livrée"])` | un texte parmi plusieurs |
+| `image("photo")` | une image, montrée dans le panneau |
 | `link("categorie", "categories")` | un élément d'un autre modèle |
 
 `.optional()` permet de laisser un champ vide, et `.labelled("Prix")` change le nom affiché.
@@ -139,6 +140,35 @@ Les données vont dans `data/site.db`, un fichier [SQLite](https://sqlite.org). 
 ne sont jamais mêlées au SQL. Pour une question que ces méthodes ne savent pas poser,
 `db.connection()?` donne la base à `sqlite_query`.
 
+### Les images
+
+Avec `models::image("photo").optional()`, le panneau a un bouton pour choisir une photo.
+Sa valeur est une adresse, à mettre dans un gabarit :
+
+```html
+{% if a.photo %}<img src="{{ a.photo }}" alt="{{ a.nom }}">{% endif %}
+```
+
+Dans vos propres pages, le formulaire doit avoir `enctype="multipart/form-data"` :
+
+```rust
+match request.image("photo") {
+    Ok(Some(adresse)) => { db.change("articles", 1, { "photo": Json::Text(adresse) })?; }
+    Ok(None) => {}                                  // aucun fichier choisi
+    Err(pourquoi) => { return kinshasa::text(pourquoi); }   // pas une image
+}
+```
+
+Si vous remplacez une image ainsi, `db.forget_image(ancienne)?` efface l'ancienne. Le
+panneau le fait tout seul.
+
+Seules les vraies images JPEG, PNG, GIF et WebP sont acceptées. Le lieu et les autres
+informations que les téléphones cachent dans les photos ne sont pas gardés. Un formulaire a
+10 Mo au plus ; `.uploads(20)` en accepte 20.
+
+Elles sont dans `data/images`. **Toute personne qui a l'adresse d'une image peut la voir** :
+n'y mettez pas de document privé.
+
 ### Quand un modèle change
 
 Au démarrage suivant, la base suit le modèle, et garde ce qu'elle contient :
@@ -158,8 +188,10 @@ Les fichiers de la version 0.1.0 sont repris tout seuls, puis renommés en `.old
 brique run --allow-fs --allow-net -- copy copie.db
 ```
 
-Cela marche aussi pendant que le site tourne. Pour revenir à une copie, arrêtez le site,
-enlevez les fichiers `data/site.db*` et mettez la copie à la place de `data/site.db`.
+Cela marche aussi pendant que le site tourne. Les images vont à côté, dans
+`copie.db.images`. Pour revenir à une copie, arrêtez le site,
+enlevez les fichiers `data/site.db*` et mettez la copie à la place de `data/site.db`, et ses images dans
+`data/images`.
 
 ### Les gabarits
 
@@ -219,7 +251,9 @@ Fait pour vous :
 - Une recherche lit tous les éléments du modèle, et pendant une longue question les autres
   visiteurs attendent.
 - Le journal note les actions du panneau, pas celles de vos propres pages.
-- Pas encore d'envoi de fichiers par les visiteurs, ni de double authentification.
+- Pas d'autres fichiers que des images, qui gardent leur taille : une photo de 5 Mo est
+  envoyée entière à chaque visiteur.
+- Pas encore de double authentification.
 - Personne d'autre n'a encore relu la sécurité de ce framework.
 
 ## In English
@@ -227,6 +261,6 @@ Fait pour vous :
 A small web framework for [BRIQUE](https://github.com/Mudiambat13/brique): routes as in
 Flask, models and an administration panel as in Django. The names in the code are in
 English; write `.in_english()` to have the panel and the messages in English too. It needs
-BRIQUE 0.18.0.
+BRIQUE 0.19.0.
 
 MIT license.

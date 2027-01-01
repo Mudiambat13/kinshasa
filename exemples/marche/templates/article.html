@@ -3,6 +3,7 @@
 {% block contenu %}
 {% if message %}<p class="message" role="status">{{ message }}</p>{% endif %}
 <h1>{{ article.nom }}</h1>
+{% if article.photo %}<img src="{{ article.photo }}" alt="{{ article.nom }}">{% endif %}
 <p class="prix">{{ article.prix }} FC</p>
 <p>{{ article.description }}</p>
 <form method="post">

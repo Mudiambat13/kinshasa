@@ -1,0 +1,114 @@
+//! Images that people send: where they are, and who can see them (everybody).
+
+import lib;
+import models;
+import web;
+
+/// Where a browser finds them.
+const ADDRESS: String = "/media/";
+/// What a phone takes has up to 50 million points; much more only slows the visitors down.
+const MOST_POINTS: Int = 100_000_000;
+/// For the choice of a file: an iPhone then sends a JPEG instead of its own format.
+pub const KINDS: String = "image/jpeg,image/png,image/webp,image/gif";
+
+/// A file that came in a form. It only stays until the answer.
+pub struct Upload {
+    /// The name that the visitor gives to it. Anything can be written there: never use it
+    /// as a path.
+    name: String,
+    path: String,
+    /// In bytes.
+    size: Int,
+}
+
+fn folder(data: String) -> String {
+    return path_join(data, "images");
+}
+
+/// The file of an image, from its address; `None` if it cannot be one of ours.
+pub fn file_of(data: String, address: String) -> Option<String> {
+    if !starts_with(address, ADDRESS) {
+        return None;
+    }
+    let name = substr(address, len(ADDRESS), len(address) - len(ADDRESS));
+    match web::cut(name, ".") {
+        Some((start, end)) => {
+            let plain = len(start) == 32 && all(chars(start), |c| (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'));
+            let path = path_join(folder(data), name);
+            if plain && web::among(["jpeg", "png", "gif", "webp"], end) && file_exists(path) {
+                return Some(path);
+            }
+        }
+        None => {}
+    }
+    return None;
+}
+
+/// Keeps an image, without what a phone hides in it, and gives its address.
+pub fn keep(app: lib::App, upload: Upload) -> Result<String, String> {
+    create_dir(app.data)?;
+    create_dir(folder(app.data))?;
+    let name = substr(secret_token()?, 0, 32);
+    let new = path_join(folder(app.data), name + ".new");
+    match image_clean(upload.path, new) {
+        Ok((kind, width, height)) => {
+            if width * height > MOST_POINTS {
+                remove_file(new)?;
+                return Err(say(app, "cette image est trop grande", "this image is too large"));
+            }
+            rename(new, path_join(folder(app.data), name + "." + kind))?;
+            return Ok(ADDRESS + name + "." + kind);
+        }
+        Err(_) => {
+            return Err(say(
+                app,
+                "ce fichier n'est pas une image JPEG, PNG, GIF ou WebP",
+                "this file is not a JPEG, PNG, GIF or WebP image",
+            ));
+        }
+    }
+}
+
+/// Deletes the file of an image that no record shows any more.
+pub fn forget(db: models::Database, address: String) -> Result<Unit, String> {
+    for m in db.models {
+        for f in m.fields {
+            if f.kind == models::Kind::Image {
+                if is_some(db.query(m.name).equals(f.name, Json::Text(address)).first()?) {
+                    return Ok();
+                }
+            }
+        }
+    }
+    match file_of(db.folder, address) {
+        Some(path) => { return remove_file(path); }
+        None => { return Ok(); }
+    }
+}
+
+/// Copies every image in a new folder; gives how many there are.
+pub fn copy_all(data: String, to: String) -> Result<Int, String> {
+    if !is_dir(folder(data)) {
+        return Ok(0);
+    }
+    let names = list_dir(folder(data))?;
+    if len(names) > 0 {
+        create_dir(to)?;
+    }
+    for name in names {
+        copy_file(path_join(folder(data), name), path_join(to, name))?;
+    }
+    return Ok(len(names));
+}
+
+/// Where the files of a form wait for the end of the answer.
+pub fn waiting(app: lib::App) -> String {
+    return path_join(app.data, "_uploads");
+}
+
+fn say(app: lib::App, french: String, english: String) -> String {
+    if app.english {
+        return english;
+    }
+    return french;
+}

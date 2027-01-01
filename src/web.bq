@@ -70,7 +70,9 @@ pub fn request(
     body: String,
 ) -> lib::Request {
     let (path, query) = unwrap_or(cut(address, "?"), (address, ""));
-    let form = starts_with(value(headers, "content-type"), "application/x-www-form-urlencoded");
+    let kind = to_lower(value(headers, "content-type"));
+    // `http_receive` writes the second one as the first
+    let form = starts_with(kind, "application/x-www-form-urlencoded") || starts_with(kind, "multipart/form-data");
     let fields: Map<String, String> = match form {
         true => url_query(body),
         false => {},
@@ -80,6 +82,7 @@ pub fn request(
         path: path,
         query: url_query(query),
         form: fields,
+        files: {},
         headers: headers,
         body: body,
         params: {},

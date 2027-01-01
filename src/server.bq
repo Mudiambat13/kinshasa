@@ -3,6 +3,7 @@
 import accounts;
 import admin;
 import lib;
+import media;
 import web;
 
 fn say(app: lib::App, french: String, english: String) -> String {
@@ -114,6 +115,20 @@ fn find_answer(request: lib::Request) -> Result<lib::Response, String> {
             None => {}
         }
     }
+    if method == "GET" {
+        match media::file_of(app.data, request.path) {
+            Some(path) => {
+                let headers = {
+                    "Content-Type": web::type_of(path),
+                    // another image has another address
+                    "Cache-Control": "public, max-age=31536000, immutable",
+                    "Content-Security-Policy": "default-src 'none'; sandbox",
+                };
+                return Ok(lib::Response { status: 200, headers: headers, body: "", file: path });
+            }
+            None => {}
+        }
+    }
     if other_method {
         let title = say(app, "Méthode refusée", "Method not allowed");
         return Ok(page(app, 405, title, request.method + " " + request.path));
@@ -203,17 +218,36 @@ async fn refuse(app: lib::App, visitor: Connection) {
     }
 }
 
+/// What a visitor sends: as `http_receive`, if the application accepts files.
+async fn receive(
+    app: lib::App,
+    visitor: Connection,
+) -> Result<(String, String, String, Map<String, String>, String, List<(String, String, String, Int)>), String> {
+    if app.largest > 0 {
+        return await http_receive(visitor, media::waiting(app), app.largest);
+    }
+    let (method, path, query, headers, body) = await http_read(visitor)?;
+    return Ok((method, path, query, headers, body, []));
+}
+
 async fn serve(app: lib::App, visitor: Connection, from: String) {
     let start = clock();
-    match await http_read(visitor) {
-        Ok((method, path, query, headers, body)) => {
+    match await receive(app, visitor) {
+        Ok((method, path, query, headers, body, files)) => {
             let address = match query {
                 "" => path,
                 _ => path + "?" + query,
             };
             var request = web::request(app, method, address, headers, body);
             request.address = visitor_of(app, from, headers);
+            for file in files {
+                let (field, name, place, size) = file;
+                request.files[field] = media::Upload { name: name, path: place, size: size };
+            }
             let response = answer(app, request);
+            for file in files {
+                let _ = remove_file(file.2);
+            }
             var sent = false;
             var status = response.status;
             if response.file != "" {
@@ -232,7 +266,20 @@ async fn serve(app: lib::App, visitor: Connection, from: String) {
             let shown = replace(replace(path, "\n", " "), "\r", " ");
             print("{time} {method} {shown} {status} {clock() - start} ms");
         }
-        Err(_) => { close(visitor); }
+        Err(why) => {
+            if contains(why, "larger than the limit") {
+                let most = app.largest / (1024 * 1024);
+                let text = say(
+                    app,
+                    "Les fichiers d'un formulaire ne doivent pas dépasser {most} Mo. Revenez en arrière et choisissez-en un plus petit.",
+                    "The files of a form cannot be larger than {most} MB. Go back and choose a smaller one.",
+                );
+                let page = guarded(app, page(app, 413, say(app, "Trop lourd", "Too large"), text));
+                let _ = await http_reply(visitor, 413, page.headers, page.body);
+            } else {
+                close(visitor);
+            }
+        }
     }
 }
 
@@ -266,6 +313,10 @@ fn copy(app: lib::App, path: String) -> Result<Unit, String> {
     }
     sqlite_run(app.database().connection()?, "VACUUM INTO ?", [Json::Text(path)])?;
     print(say(app, "Les données sont copiées dans « {path} ».", "The data is copied in \"{path}\"."));
+    let images = path + ".images";
+    if media::copy_all(app.data, images)? > 0 {
+        print(say(app, "Les images sont copiées dans « {images} ».", "The images are copied in \"{images}\"."));
+    }
     return Ok();
 }
 
@@ -311,7 +362,23 @@ pub fn start(declared: lib::App, port: Int) {
     }
 }
 
+/// The folder where the files of the forms wait, without those of a site that stopped.
+fn prepare(app: lib::App) -> Result<Unit, String> {
+    let folder = media::waiting(app);
+    create_dir(folder)?;
+    for name in list_dir(folder)? {
+        remove_file(path_join(folder, name))?;
+    }
+    return Ok();
+}
+
 fn listen(app: lib::App, listener: Listener, host: String) {
+    if app.largest > 0 {
+        match prepare(app) {
+            Ok(_) => {}
+            Err(why) => { stop(why); }
+        }
+    }
     print("{app.name} : http://{host}:{local_port(listener)}");
     // requests of each network since the start of this minute
     var counts: Map<String, Int> = {};

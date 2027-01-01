@@ -3,6 +3,7 @@
 import accounts;
 import journal;
 import lib;
+import media;
 import models;
 import web;
 
@@ -27,6 +28,9 @@ main {{ max-width: 68rem; margin: auto; padding: 1.2rem 1rem 3rem }}
 h1 {{ font-size: 1.5rem; margin: .3rem 0 1rem }}
 .row {{ display: flex; flex-wrap: wrap; gap: .7rem; align-items: center; margin-bottom: 1rem }}
 .row h1 {{ margin: 0 auto 0 0 }}
+img {{ display: block; max-width: 100%; border-radius: .4rem }}
+td img {{ width: 3.2rem; height: 3.2rem; object-fit: cover }}
+label img {{ max-height: 14rem; margin: .4rem 0 }}
 .cards {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: .8rem }}
 .card {{ background: var(--card); border: 1px solid var(--line); border-radius: .6rem; padding: 1rem }}
 .cards .card {{ text-decoration: none; color: inherit }}
@@ -329,6 +333,9 @@ fn records(request: lib::Request, model: models::Model, can_write: Bool) -> Resu
         var cells: List<String> = [];
         for i in 0..len(fields) {
             var text = web::escape(shown(request, fields[i], r)?);
+            if fields[i].kind == models::Kind::Image && text != "" {
+                text = "<img src=\"{text}\" alt=\"\" loading=\"lazy\">";
+            }
             if i == 0 {
                 text = "<a href=\"/admin/data/{model.name}/{r.id}\">{web::escape(title_of(model, r))}</a>";
             }
@@ -395,6 +402,25 @@ fn input(request: lib::Request, field: models::Field, value: String, problem: St
             };
             return Ok("<label class=\"tick\"><input type=\"checkbox\" name=\"{name}\" value=\"1\"{tick}>{label}{error}</label>");
         }
+        models::Kind::Image => {
+            var now = "";
+            var choice = "";
+            if value != "" {
+                now = "<img src=\"{safe}\" alt=\"\">";
+                if !field.required {
+                    choice = "<label class=\"tick\"><input type=\"checkbox\" name=\"remove_{name}\" value=\"1\">{say(app, "Enlever l'image", "Remove the image")}</label>";
+                }
+            }
+            let must = match value {
+                "" => needed,
+                _ => "",
+            };
+            let free = match field.required {
+                true => "",
+                false => " <span class=\"soft\">({say(app, "facultatif", "optional")})</span>",
+            };
+            return Ok("<label>{label}{free}{now}<input type=\"file\" name=\"{name}\" accept=\"{media::KINDS}\"{must}>{error}</label>{choice}");
+        }
         _ => {}
     }
     let place = match field.kind {
@@ -423,6 +449,14 @@ fn links(request: lib::Request, other: String, common: String, value: String) ->
     return Ok("<select {common}>{join(options, "")}</select>");
 }
 
+/// Deletes the files of these images, unless something still shows them.
+fn forget_all(request: lib::Request, addresses: List<String>) -> Result<Unit, String> {
+    for address in addresses {
+        request.db().forget_image(address)?;
+    }
+    return Ok();
+}
+
 /// The names of the fields that are not the same.
 fn changes(old: models::Record, new: models::Record) -> List<String> {
     return filter(keys(new.values), |k| !contains(old.values, k) || old.values[k] != new.values[k]);
@@ -439,8 +473,36 @@ fn edit(
     var problems: Map<String, String> = {};
     var message = "";
     if sent {
-        let (values, wrong) = request.db().read_form(model.name, request.form)?;
+        var (values, wrong) = request.db().read_form(model.name, request.form)?;
+        // the addresses of the images kept now, and of those that they replace
+        var added: List<String> = [];
+        var replaced: List<String> = [];
+        for f in filter(model.fields, |f| f.kind == models::Kind::Image && len(wrong) == 0) {
+            let old = match record {
+                Some(r) => r.text(f.name),
+                None => "",
+            };
+            match request.image(f.name) {
+                Ok(Some(address)) => {
+                    values[f.name] = Json::Text(address);
+                    push(added, address);
+                    push(replaced, old);
+                }
+                Ok(None) => {
+                    if !f.required && request.field("remove_" + f.name) != "" {
+                        values[f.name] = Json::Null;
+                        push(replaced, old);
+                    } else if f.required && old == "" {
+                        wrong[f.name] = say(app, "il faut choisir une image", "an image is needed");
+                    }
+                }
+                Err(why) => { wrong[f.name] = why; }
+            }
+        }
         problems = wrong;
+        if len(wrong) > 0 {
+            forget_all(request, added)?;
+        }
         if len(wrong) == 0 {
             let done = match record {
                 Some(r) => request.db().change(model.name, r.id, values),
@@ -448,6 +510,7 @@ fn edit(
             };
             match done {
                 Ok(r) => {
+                    forget_all(request, replaced)?;
                     let (action, changed) = match record {
                         Some(old) => ("changed", " ({join(changes(old, r), ", ")})"),
                         None => ("added", ""),
@@ -455,7 +518,10 @@ fn edit(
                     note_event(request, action, "{model.label} n° {r.id} {title_of(model, r)}{changed}")?;
                     return go("/admin/data/{model.name}");
                 }
-                Err(why) => { message = why; }
+                Err(why) => {
+                    forget_all(request, added)?;
+                    message = why;
+                }
             }
         } else {
             message = say(app, "Rien n'est enregistré : corrigez les champs en rouge.", "Nothing was saved: correct the fields in red.");
@@ -463,7 +529,7 @@ fn edit(
     }
     var inputs: List<String> = [];
     for f in model.fields {
-        let value = match (sent, record) {
+        let value = match (sent && f.kind != models::Kind::Image, record) {
             (true, _) => web::value(request.form, f.name),
             (false, Some(r)) => r.text(f.name),
             (false, None) => "",
@@ -481,11 +547,15 @@ fn edit(
         true => ("<fieldset>", "</fieldset><button>{say(app, "Enregistrer", "Save")}</button>{more}"),
         false => ("<fieldset disabled>", "</fieldset>"),
     };
+    let encoding = match any(model.fields, |f| f.kind == models::Kind::Image) {
+        true => " enctype=\"multipart/form-data\"",
+        false => "",
+    };
     let content = """
     <p><a href="/admin/data/{model.name}">← {web::escape(model.label)}</a></p>
     <h1>{web::escape(title)}</h1>
     {note(message)}
-    <form class="card" method="post">
+    <form class="card" method="post"{encoding}>
     {start}
     {join(inputs, "\n")}
     {end}
@@ -505,6 +575,8 @@ fn delete(
     if sent {
         match request.db().remove(model.name, record.id) {
             Ok(_) => {
+                let images = filter(model.fields, |f| f.kind == models::Kind::Image);
+                forget_all(request, map(images, |f| record.text(f.name)))?;
                 note_event(request, "deleted", "{model.label} n° {record.id} {title_of(model, record)}")?;
                 return go("/admin/data/{model.name}");
             }
