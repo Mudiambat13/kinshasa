@@ -5,15 +5,22 @@ votre site garde, écrivez vos pages : Kinshasa s'occupe du reste.
 
 [English](#in-english)
 
-![À gauche, le panneau d'administration avec deux articles et leurs photos ; à droite, le même marché vu par les visiteurs](assets/apercu.png)
+## Points forts
 
-- **Léger** : un site tient dans un seul fichier de quelques lignes.
-- **Un panneau d'administration prêt à l'emploi** : listes, recherche, formulaires, photos,
-  comptes et droits, sur téléphone comme sur ordinateur.
-- **Les données incluses** : une base SQLite, sans rien installer. Elle suit vos modèles
-  quand ils changent.
-- **Protégé dès le départ** : mots de passe, sessions, formulaires et envois de fichiers.
-- **Un seul programme à mettre en ligne**, avec vos pages à côté.
+- **Un site en quelques lignes.** Un seul fichier suffit pour démarrer, et une page
+  d'accueil vous dit tout de suite que tout est en place.
+- **L'administration est déjà faite.** Décrivez vos données : listes, recherche,
+  formulaires, photos, comptes et droits sont prêts, sur téléphone comme sur ordinateur.
+- **Des données qui suivent vos idées.** Rien à installer. Ajoutez ou renommez un champ :
+  la base s'adapte au démarrage, sans script à écrire.
+- **Des questions sans SQL.** Filtrer, chercher, trier, compter, additionner, et des
+  changements qui se font tous ou aucun.
+- **La sécurité dès la première page.** Mots de passe gardés sous forme d'empreintes, essais
+  limités, formulaires d'autres sites refusés, gabarits qui neutralisent le HTML, journal.
+- **Des photos légères.** Elles sont réduites à l'arrivée, avec une petite copie pour les
+  listes : des pages plus rapides, même sur une connexion lente. Le lieu caché est retiré.
+- **Solide.** Une page en erreur ne coupe pas le site, et les autres visiteurs continuent.
+- **Facile à mettre en ligne.** Un seul programme, avec vos pages à côté.
 - **En français**, et en anglais si vous préférez.
 
 ## Votre premier site
@@ -24,7 +31,20 @@ cd mon-site
 stone add kinshasa
 ```
 
-Dans `src/main.bq` :
+Mettez ceci dans `src/main.bq` :
+
+```rust
+import kinshasa;
+
+kinshasa::App::new("Mon site").start(8000);
+```
+
+```sh
+brique run --allow-fs --allow-net    # puis ouvrez http://127.0.0.1:8000
+```
+
+La page d'accueil de Kinshasa s'affiche. Écrivez ensuite votre première page, qui prend sa
+place :
 
 ```rust
 import kinshasa;
@@ -282,10 +302,19 @@ Fait pour vous :
 
 ## In English
 
-**The web framework of [BRIQUE](https://github.com/Mudiambat13/brique).** Describe what
-your site keeps, write your pages, and Kinshasa does the rest: routes, templates, a
-ready-made administration panel with accounts and rights, photos, and a SQLite database
-inside that follows your models when they change. A site becomes one program to put online.
+**The web framework of [BRIQUE](https://github.com/Mudiambat13/brique).**
+
+- **A site in a few lines**, with a welcome page that shows at once that all is in place.
+- **The administration is already made**: lists, search, forms, photos, accounts and rights,
+  on a phone as on a computer.
+- **Data that follows your ideas**: nothing to install, and the database follows your models
+  when they change.
+- **Queries without SQL**, and changes that are all done or none.
+- **Safety from the first page**: fingerprints instead of passwords, limited tries, forms of
+  other sites refused, templates that neutralise HTML, a journal.
+- **Light photos**, with a small copy for lists, and without the hidden place.
+- **Solid**: a page in error does not stop the site.
+- **Easy to put online**: one program, with your pages beside it.
 
 The names in the code are in English; write `.in_english()` to have the panel and the
 messages in English too. It needs BRIQUE 0.20.0 or later. The guide above is in French, but

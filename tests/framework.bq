@@ -1,6 +1,7 @@
 // Needs `--allow-fs`: the records go in `tests/tmp`.
 import kinshasa;
 import kinshasa::models;
+import kinshasa::welcome;
 
 const FOLDER: String = "tests/tmp";
 
@@ -601,11 +602,11 @@ fn test_images() -> Result<Unit, String> {
     assert(send("/admin/data/goods/1", { "name": "salt" }, { "photo": image }).status == 303);
     assert(get(a, address).status == 404 && stored() == 1);
     // a large one becomes lighter, and has a small copy
-    assert(send("/admin/data/goods/1", { "name": "salt" }, { "photo": "assets/apercu.png" }).status == 303);
+    assert(send("/admin/data/goods/1", { "name": "salt" }, { "photo": "tests/grande.png" }).status == 303);
     let big = unwrap(a.database().find("goods", 1)?).text("photo");
     let (_, width, _) = image_clean(get(a, big).file, path_join(FOLDER, "images-sent/big"))?;
     let (_, small, _) = image_clean(get(a, kinshasa::small(big)).file, path_join(FOLDER, "images-sent/small"))?;
-    assert(width == 864 && small == 480 && stored() == 1);
+    assert(width == 1600 && small == 480 && stored() == 1);
     assert(kinshasa::small("") == "" && kinshasa::small(kinshasa::small(big)) == kinshasa::small(big));
     // those of version 0.3.0 have no small copy
     remove_file(get(a, kinshasa::small(big)).file)?;
@@ -617,5 +618,21 @@ fn test_images() -> Result<Unit, String> {
     assert(a.database().query("goods").search("media").count()? == 0);
     assert(send("/admin/data/goods/1/delete", {}, {}).status == 303);
     assert(stored() == 0);
+    return Ok();
+}
+
+fn test_the_first_page() -> Result<Unit, String> {
+    let new = kinshasa::App::new("<Neuf>").data_in(clean("welcome"));
+    let first = get(new, "/");
+    assert(first.status == 200 && contains(first.body, "Votre site fonctionne"));
+    assert(contains(first.body, "&lt;Neuf&gt;") && !contains(first.body, "<Neuf>"));
+    assert(!contains(first.body, "href=\"/admin\""));
+    assert(contains(get(new.in_english(), "/").body, "Your site works"));
+    assert(contains(get(new.admin(), "/").body, "href=\"/admin\""));
+    // nothing else than "/", and only without any route
+    assert(get(new, "/autre").status == 404);
+    assert(get(new.get("/bonjour/<name>", hello), "/").status == 404);
+    // the number shown is that of the package
+    assert(contains(read_file("brique.toml")?, "version = \"{welcome::VERSION}\""));
     return Ok();
 }

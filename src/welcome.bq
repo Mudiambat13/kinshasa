@@ -1,0 +1,111 @@
+//! The page of a site that has no route yet: it says that all is in place.
+
+import lib;
+import web;
+
+/// The same as in `brique.toml`.
+pub const VERSION: String = "0.4.0";
+
+const SITE: String = "https://github.com/Mudiambat13/kinshasa";
+
+fn say(app: lib::App, french: String, english: String) -> String {
+    if app.english {
+        return english;
+    }
+    return french;
+}
+
+/// A city by the river, at sunrise.
+fn picture() -> String {
+    return """
+    <svg viewBox="0 0 360 200" role="img" aria-hidden="true">
+      <circle cx="180" cy="118" r="62" fill="#ffc83d"/>
+      <g fill="#0b2a4a">
+        <path d="M48 140V104h22v36zM74 140V86h18v54zM96 140v-26h26v26zM126 140V66l14-14 14 14v74zM158 140V96h24v44zM186 140V78h16v62zM206 140v-34h30v34zM240 140V90h20v50zM264 140v-28h24v28zM292 140v-18h20v18z"/>
+      </g>
+      <g fill="#ffc83d">
+        <path d="M135 78h10v6h-10zM135 92h10v6h-10zM135 106h10v6h-10zM80 96h6v6h-6zM80 110h6v6h-6zM191 90h6v6h-6zM191 104h6v6h-6zM247 100h6v6h-6z"/>
+      </g>
+      <rect x="20" y="140" width="320" height="46" rx="12" fill="#0a5bb5"/>
+      <g stroke="#fff" stroke-width="3" stroke-linecap="round" fill="none" opacity=".55">
+        <path d="M44 156h34M250 154h46M100 174h40M214 176h30"/>
+      </g>
+      <path d="M140 162q40 16 84 0l-8 9q-34 10-68 0z" fill="#d7263d"/>
+      <path d="M186 162v-16" stroke="#0b2a4a" stroke-width="3"/>
+      <circle cx="186" cy="143" r="5" fill="#0b2a4a"/>
+    </svg>
+    """;
+}
+
+fn card(address: String, title: String, text: String) -> String {
+    return "<a href=\"{address}\"><strong>{title}</strong><span>{text}</span></a>";
+}
+
+pub fn page(app: lib::App) -> lib::Response {
+    let language = say(app, "fr", "en");
+    let name = web::escape(app.name);
+    let title = say(app, "Mbote ! Votre site fonctionne.", "Mbote! Your site works.");
+    let why = say(
+        app,
+        "Vous voyez cette page parce qu'aucune route n'est encore écrite. Ajoutez-en une dans <code>src/main.bq</code>, et elle laissera sa place.",
+        "You see this page because no route is written yet. Add one in <code>src/main.bq</code> and it gives up its place.",
+    );
+    let notes = say(app, "Notes de version", "Release notes");
+    let guide = card(
+        SITE + "#readme",
+        "Guide",
+        say(app, "Routes, modèles, gabarits et sécurité", "Routes, models, templates and safety"),
+    );
+    let panel = match app.with_admin {
+        true => card(
+            "/admin",
+            say(app, "Administration", "Administration"),
+            say(app, "Gérer les données de votre site", "Manage the data of your site"),
+        ),
+        false => card(
+            SITE + "#le-panneau-dadministration",
+            say(app, "Administration", "Administration"),
+            say(app, "L'ajouter avec <code>.admin()</code>", "Add it with <code>.admin()</code>"),
+        ),
+    };
+    let language_card = card(
+        "https://github.com/Mudiambat13/brique",
+        "BRIQUE",
+        say(app, "Le langage de votre site", "The language of your site"),
+    );
+    let drawing = picture();
+    let body = """
+    <!doctype html>
+    <html lang="{language}">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{name} : Kinshasa</title>
+    <style>
+      * {{ box-sizing: border-box }}
+      body {{ margin: 0; min-height: 100vh; display: flex; flex-direction: column; font: 1rem/1.5 system-ui, sans-serif; color: #0b2a4a; background: #fff }}
+      header, footer {{ width: min(60rem, 100% - 2rem); margin: 0 auto; padding: 1rem 0 }}
+      header {{ display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; border-bottom: 1px solid #e3e8ef }}
+      header b {{ font-size: 1.4rem; color: #0a5bb5 }}
+      a {{ color: #0a5bb5 }}
+      main {{ flex: 1; align-self: center; text-align: center; max-width: 34rem; padding: 2rem 1rem }}
+      svg {{ width: min(22rem, 100%) }}
+      h1 {{ font-size: 1.7rem; line-height: 1.25 }}
+      code {{ background: #eef3f9; padding: .1rem .35rem; border-radius: .3rem }}
+      footer {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem; border-top: 1px solid #e3e8ef }}
+      footer a {{ display: block; padding: .9rem 1rem; border: 1px solid #e3e8ef; border-radius: .8rem; text-decoration: none }}
+      footer a:hover, footer a:focus {{ border-color: #0a5bb5 }}
+      footer strong {{ display: block }}
+      footer span {{ color: #52667d; font-size: .92rem }}
+    </style>
+    <header><b>Kinshasa</b><span><a href="{SITE}/releases">{notes}</a> : Kinshasa {VERSION}</span></header>
+    <main>
+      {drawing}
+      <h1>{title}</h1>
+      <p>{why}</p>
+    </main>
+    <footer>{guide}{panel}{language_card}</footer>
+    </html>
+    """;
+    let headers = { "Content-Type": "text/html; charset=utf-8" };
+    return lib::Response { status: 200, headers: headers, body: body, file: "" };
+}

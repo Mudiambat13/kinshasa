@@ -5,6 +5,7 @@ import admin;
 import lib;
 import media;
 import web;
+import welcome;
 
 fn say(app: lib::App, french: String, english: String) -> String {
     if app.english {
@@ -128,6 +129,10 @@ fn find_answer(request: lib::Request) -> Result<lib::Response, String> {
             }
             None => {}
         }
+    }
+    // a site that begins: nothing is written yet
+    if method == "GET" && request.path == "/" && len(app.routes) == 0 {
+        return Ok(welcome::page(app));
     }
     if other_method {
         let title = say(app, "Méthode refusée", "Method not allowed");
