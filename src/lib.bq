@@ -71,6 +71,8 @@ pub struct App {
     proxied: Bool,
     /// What the pages may load: a `Content-Security-Policy`.
     policy: String,
+    /// The database, once the server runs.
+    open: Option<Sqlite>,
 }
 
 const POLICY: String = "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
@@ -90,6 +92,7 @@ impl App {
             limit: 600,
             proxied: false,
             policy: POLICY,
+            open: None,
         };
     }
 
@@ -193,7 +196,12 @@ impl App {
 
     /// The records of the application.
     pub fn database(self) -> models::Database {
-        return models::Database { folder: self.data, models: self.models, english: self.english };
+        return models::Database {
+            folder: self.data,
+            models: self.models,
+            english: self.english,
+            open: self.open,
+        };
     }
 
     /// What the application answers, without any network: for the tests.
@@ -203,8 +211,8 @@ impl App {
 
     /// Serves the application on this computer, at `port`, until it is stopped.
     ///
-    /// The arguments of the program change this: `0.0.0.0:80` is another address, and
-    /// `admin` creates somebody who can enter the panel.
+    /// The arguments of the program change this: `0.0.0.0:80` is another address, `admin`
+    /// creates somebody who can enter the panel, and `copy FILE` saves the data.
     pub fn start(self, port: Int) {
         server::start(self, port);
     }

@@ -50,27 +50,27 @@ fn clean(name: String) -> String {
 
 fn app(name: String) -> kinshasa::App {
     return kinshasa::App::new("Test")
-        .data_in(clean(name))
-        .templates_in(path_join(FOLDER, name + "-pages"))
-        .in_english()
-        .get("/hello/<name>", hello)
-        .get("/twice/<int:n>", twice)
-        .post("/echo", echo)
-        .get("/broken", broken)
-        .get("/refused", refused)
-        .get("/elsewhere", elsewhere)
-        .get("/page", page)
-        .model(models::model("cities", "Cities", [models::text("name")]))
-        .model(models::model("people", "People", [
-            models::text("name"),
-            models::number("age"),
-            models::decimal("size").optional(),
-            models::date("born").optional(),
-            models::yes_no("member"),
-            models::choice("level", ["low", "high"]),
-            models::link("city", "cities").optional(),
-        ]))
-        .admin();
+    .data_in(clean(name))
+    .templates_in(path_join(FOLDER, name + "-pages"))
+    .in_english()
+    .get("/hello/<name>", hello)
+    .get("/twice/<int:n>", twice)
+    .post("/echo", echo)
+    .get("/broken", broken)
+    .get("/refused", refused)
+    .get("/elsewhere", elsewhere)
+    .get("/page", page)
+    .model(models::model("cities", "Cities", [models::text("name")]))
+    .model(models::model("people", "People", [
+        models::text("name"),
+        models::number("age"),
+        models::decimal("size").optional(),
+        models::date("born").optional(),
+        models::yes_no("member"),
+        models::choice("level", ["low", "high"]),
+        models::link("city", "cities").optional(),
+    ]))
+    .admin();
 }
 
 fn get(a: kinshasa::App, address: String) -> kinshasa::Response {
@@ -188,7 +188,8 @@ fn test_the_panel() -> Result<Unit, String> {
     kinshasa::create_user(a, "Ada", "long enough", true)?;
     assert(is_err(kinshasa::create_user(a, "ada", "long enough", true)));
     assert(is_err(kinshasa::create_user(a, "Bob", "short", true)));
-    assert(!contains(read_file(path_join(FOLDER, "panel/_accounts.json"))?, "long enough"));
+    let kept = sqlite_query(a.database().connection()?, "SELECT * FROM _accounts", [])?;
+    assert(len(kept) == 1 && !contains("{kept}", "long enough"));
 
     let wrong = a.answer(kinshasa::form(a, "/admin/login", { "name": "Ada", "password": "no" }));
     assert(wrong.status == 200 && !contains(wrong.headers, "Set-Cookie"));
@@ -295,9 +296,9 @@ fn test_what_is_kept_opens_nothing() -> Result<Unit, String> {
     kinshasa::create_user(a, "Ada", "long enough", true)?;
     let session = enter(a, "Ada", "long enough", "");
     let secret = replace(session, "kinshasa=", "");
-    let kept = read_file(path_join(FOLDER, "secrets/_sessions.json"))?;
-    assert(len(secret) == 64 && !contains(kept, secret));
-    let stolen = json_string(json_parse(kept)?, "0.token")?;
+    let kept = sqlite_query(a.database().connection()?, "SELECT * FROM _sessions", [])?;
+    assert(len(secret) == 64 && !contains("{kept}", secret));
+    let stolen = json_string(kept[0]["token"], "")?;
     assert(with_cookie(a, kinshasa::request(a, "GET", "/admin"), session).status == 200);
     assert(with_cookie(a, kinshasa::request(a, "GET", "/admin"), "kinshasa=" + stolen).status == 303);
     return Ok();
@@ -392,13 +393,140 @@ fn test_a_field_that_does_not_exist() -> Result<Unit, String> {
     }
     // a field added to the model later is empty in what was there before
     let later = kinshasa::App::new("Later")
-        .data_in(path_join(FOLDER, "fields"))
-        .model(models::model("cities", "Cities", [
-            models::text("name"),
-            models::number("people").optional(),
-            models::yes_no("port"),
-        ]));
+    .data_in(path_join(FOLDER, "fields"))
+    .model(models::model("cities", "Cities", [
+        models::text("name"),
+        models::number("people").optional(),
+        models::yes_no("port"),
+    ]));
     let same = unwrap(later.database().find("cities", 1)?);
     assert(same.text("people") == "" && !same.yes("port"));
+    return Ok();
+}
+
+fn goods(fields: List<models::Field>) -> kinshasa::App {
+    return kinshasa::App::new("Goods")
+    .in_english()
+    .data_in(path_join(FOLDER, "goods"))
+    .model(models::model("goods", "Goods", fields));
+}
+
+fn names(query: models::Query) -> Result<String, String> {
+    return Ok(join(map(query.all()?, |r| r.text("name")), " "));
+}
+
+fn test_queries() -> Result<Unit, String> {
+    clean("goods");
+    let db = goods([
+        models::text("name").unique(),
+        models::number("price").optional(),
+        models::yes_no("fresh"),
+        models::decimal("weight").optional(),
+    ]).database();
+    for one in [("Mangue", 500, true), ("avocat", 300, true), ("Épinards", 200, false), ("100%", 300, false)] {
+        let (name, price, fresh) = one;
+        db.add("goods", { "name": Json::Text(name), "price": Json::Int(price), "fresh": Json::Bool(fresh), "weight": Json::Int(2) })?;
+    }
+    db.add("goods", { "name": Json::Text("sel") })?;
+    let all = db.query("goods");
+    assert(names(all.sort("price").sort_down("name"))? == "sel Épinards avocat 100% Mangue");
+    assert(names(all.at_least("price", Json::Int(300)).below("price", Json::Int(500)))? == "avocat 100%");
+    assert(names(all.equals("fresh", Json::Bool(true)))? == "Mangue avocat");
+    assert(names(all.equals("price", Json::Null))? == "sel");
+    assert(names(all.differs("price", Json::Int(300)))? == "Mangue Épinards sel");
+    assert(names(all.among("name", [Json::Text("sel"), Json::Text("avocat"), Json::Text("x")]))? == "avocat sel");
+    assert(names(all.among("name", []))? == "");
+    assert(names(all.holds("name", "ÉPI"))? == "Épinards" && names(all.holds("name", "%"))? == "100%");
+    assert(names(all.search("50"))? == "Mangue");
+    assert(names(all.skip(1).limit(2))? == "avocat Épinards" && all.skip(3).count()? == 2);
+    assert(all.count()? == 5 && all.holds("name", "zz").count()? == 0);
+    assert(all.sum("price")? == 1300.0 && all.limit(1).sum("price")? == 500.0);
+    assert(unwrap(all.sort("name").first()?).text("name") == "100%");
+    // 2 was given for a decimal number
+    let mango = unwrap(db.find("goods", 1)?);
+    assert(mango.decimal("weight") == 2.0 && mango.text("weight") == "2.0");
+    // what a visitor writes is never SQL
+    for evil in ["x' OR '1'='1", "\"; DROP TABLE goods; --"] {
+        assert(names(all.equals("name", Json::Text(evil)))? == "" && names(all.search(evil))? == "");
+    }
+    assert(is_err(attempt(|| all.sort("name; DROP TABLE goods"))));
+    assert(is_err(attempt(|| all.equals("nothing", Json::Null))));
+    // unique
+    match db.add("goods", { "name": Json::Text("sel") }) {
+        Ok(_) => { assert(false); }
+        Err(why) => { assert(why == "name : this value is already used"); }
+    }
+    assert(is_err(db.change("goods", 5, { "name": Json::Text("Mangue") })));
+    assert(is_ok(db.change("goods", 5, { "name": Json::Text("sel"), "fresh": Json::Bool(true) })));
+    return Ok();
+}
+
+fn test_transactions() -> Result<Unit, String> {
+    let db = app("transactions").database().opened()?;
+    let city = |name: String| { return { "name": Json::Text(name) }; };
+    let refused = db.transaction(|d| -> Result<Int, String> {
+        d.add("cities", city("Boma"))?;
+        assert(d.query("cities").count()? == 1);
+        d.add("cities", { "name": Json::Null })?;
+        return Ok(1);
+    });
+    assert(is_err(refused) && db.query("cities").count()? == 0);
+    let broken = db.transaction(|d| -> Result<Int, String> {
+        d.add("cities", city("Boma"))?;
+        let none: List<Int> = [];
+        return Ok(none[0]);
+    });
+    assert(is_err(broken) && db.query("cities").count()? == 0);
+    let given = db.transaction(|d| -> Result<Int, String> {
+        d.add("cities", city("Boma"))?;
+        return Ok(d.add("cities", city("Matadi"))?.id);
+    })?;
+    assert(given == 2 && db.query("cities").count()? == 2);
+    return Ok();
+}
+
+fn test_models_that_change() -> Result<Unit, String> {
+    clean("goods");
+    let first = goods([models::text("name"), models::text("price"), models::number("weight")]).database();
+    first.add("goods", { "name": Json::Text("sel"), "price": Json::Text("300"), "weight": Json::Int(2) })?;
+    // a new field, another name, and two other kinds
+    let second = goods([
+        models::text("label").renamed_from("name").unique(),
+        models::number("price"),
+        models::decimal("weight"),
+        models::yes_no("fresh"),
+    ]).database();
+    let salt = unwrap(second.find("goods", 1)?);
+    assert(salt.text("label") == "sel" && salt.number("price") == 300);
+    assert(salt.decimal("weight") == 2.0 && !salt.yes("fresh"));
+    second.change("goods", 1, { "weight": Json::Float(1.5) })?;
+    // 1.5 is not a whole number: nothing changes, and somebody must decide
+    let third = goods([models::text("label"), models::number("weight")]).database();
+    match third.all("goods") {
+        Ok(_) => { assert(false); }
+        Err(why) => { assert(contains(why, "`weight` of the record 1 does not fit")); }
+    }
+    assert(unwrap(second.find("goods", 1)?).decimal("weight") == 1.5);
+    // two times the same value, where it must become unique
+    let fourth = goods([models::text("label"), models::number("price")]).database();
+    fourth.add("goods", { "label": Json::Text("sucre"), "price": Json::Int(300) })?;
+    let fifth = goods([models::text("label"), models::number("price").unique()]).database();
+    assert(is_err(fifth.all("goods")));
+    assert(len(fourth.all("goods")?) == 2);
+    return Ok();
+}
+
+fn test_the_files_of_version_0_1_0() -> Result<Unit, String> {
+    let a = app("files-before");
+    let folder = path_join(FOLDER, "files-before");
+    create_dir(folder)?;
+    write_file(path_join(folder, "cities.json"), "{{\"next\": 7, \"records\": [{{\"id\": 2, \"name\": \"Boma\"}}]}}")?;
+    let kept = password_hash("long enough")?;
+    write_file(path_join(folder, "_accounts.json"), "[{{\"name\": \"Ada\", \"admin\": true, \"password\": \"{kept}\"}}]")?;
+    let db = a.database();
+    assert(unwrap(db.find("cities", 2)?).text("name") == "Boma");
+    assert(db.add("cities", { "name": Json::Text("Goma") })?.id == 7);
+    assert(enter(a, "Ada", "long enough", "") != "");
+    assert(!file_exists(path_join(folder, "cities.json")) && file_exists(path_join(folder, "cities.json.old")));
     return Ok();
 }

@@ -4,7 +4,7 @@ import kinshasa;
 import kinshasa::models;
 
 pub fn accueil(request: kinshasa::Request) -> Result<kinshasa::Response, String> {
-    let articles = filter(request.db().all("articles")?, |a| a.yes("en_stock"));
+    let articles = request.db().query("articles").equals("en_stock", Json::Bool(true)).sort("nom").all()?;
     return request.render("accueil.html", { "articles": models::list(articles) });
 }
 

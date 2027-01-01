@@ -9,6 +9,15 @@ pub fn with<T>(list: List<T>, one: T) -> List<T> {
     return all;
 }
 
+/// The elements of a list, then those of another one.
+pub fn joined<T>(list: List<T>, more: List<T>) -> List<T> {
+    var all = list;
+    for x in more {
+        push(all, x);
+    }
+    return all;
+}
+
 pub fn among<T>(list: List<T>, one: T) -> Bool {
     return any(list, |x| x == one);
 }

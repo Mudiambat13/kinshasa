@@ -1,0 +1,240 @@
+//! The file of the data, and how it follows the models when they change.
+
+import models;
+import web;
+
+const FILE: String = "site.db";
+/// Changes with the tables of the framework itself.
+const VERSION: Int = 1;
+
+/// A name inside SQL: a table or a column.
+pub fn quoted(name: String) -> String {
+    return "\"" + replace(name, "\"", "\"\"") + "\"";
+}
+
+/// The type of a column.
+fn type_of(kind: models::Kind) -> String {
+    return match kind {
+        models::Kind::Number | models::Kind::YesNo | models::Kind::Link(_) => "INTEGER",
+        models::Kind::Decimal => "REAL",
+        _ => "TEXT",
+    };
+}
+
+/// Everything that decides how the tables are made.
+fn plan(all: List<models::Model>) -> String {
+    var parts = ["{VERSION}"];
+    for m in all {
+        push(parts, m.name);
+        for f in m.fields {
+            let link = match f.kind {
+                models::Kind::Link(_) => "link",
+                _ => "",
+            };
+            push(parts, json_text(Json::List([
+                Json::Text(f.name),
+                Json::Text(type_of(f.kind)),
+                Json::Text(link),
+                Json::Bool(f.alone),
+                Json::Text(f.before),
+            ])));
+        }
+    }
+    return sha256(join(parts, "\n"));
+}
+
+/// Opens the database in `folder`, and makes it follow the models.
+pub fn open(folder: String, all: List<models::Model>) -> Result<Sqlite, String> {
+    create_dir(folder)?;
+    let db = sqlite_open(path_join(folder, FILE))?;
+    // a page can be read while another program writes
+    sqlite_run(db, "PRAGMA journal_mode = WAL", [])?;
+    let wanted = plan(all);
+    if planned(db)? == wanted {
+        return Ok(db);
+    }
+    sqlite_run(db, "BEGIN IMMEDIATE", [])?;
+    match follow(db, folder, all, wanted) {
+        Ok(_) => { sqlite_run(db, "COMMIT", [])?; }
+        Err(why) => {
+            sqlite_run(db, "ROLLBACK", [])?;
+            return Err(why);
+        }
+    }
+    set_aside(folder, all)?;
+    return Ok(db);
+}
+
+/// The plan that the tables follow; `""` for a new file.
+fn planned(db: Sqlite) -> Result<String, String> {
+    if len(columns(db, "_plan")?) == 0 {
+        return Ok("");
+    }
+    for row in sqlite_query(db, "SELECT plan FROM _plan", [])? {
+        return json_string(row["plan"], "");
+    }
+    return Ok("");
+}
+
+/// The columns of a table with their types; nothing if there is no such table.
+fn columns(db: Sqlite, table: String) -> Result<Map<String, String>, String> {
+    var all: Map<String, String> = {};
+    for row in sqlite_query(db, "SELECT name, type FROM pragma_table_info(?)", [Json::Text(table)])? {
+        all[json_string(row["name"], "")?] = json_string(row["type"], "")?;
+    }
+    return Ok(all);
+}
+
+fn follow(db: Sqlite, folder: String, all: List<models::Model>, wanted: String) -> Result<Unit, String> {
+    for sql in [
+        "CREATE TABLE IF NOT EXISTS _plan (plan TEXT NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS _accounts (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, admin INTEGER NOT NULL, password TEXT NOT NULL, rights TEXT NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS _sessions (token TEXT PRIMARY KEY, name TEXT NOT NULL, ends INTEGER NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS _tries (who TEXT PRIMARY KEY, count INTEGER NOT NULL, ends INTEGER NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS _log (id INTEGER PRIMARY KEY, time INTEGER NOT NULL, user TEXT NOT NULL, address TEXT NOT NULL, action TEXT NOT NULL, what TEXT NOT NULL)",
+    ] {
+        sqlite_run(db, sql, [])?;
+    }
+    for m in all {
+        follow_model(db, m, folder)?;
+    }
+    take_accounts(db, folder)?;
+    sqlite_run(db, "DELETE FROM _plan", [])?;
+    sqlite_run(db, "INSERT INTO _plan (plan) VALUES (?)", [Json::Text(wanted)])?;
+    return Ok();
+}
+
+fn follow_model(db: Sqlite, model: models::Model, folder: String) -> Result<Unit, String> {
+    let table = quoted(model.name);
+    let old = columns(db, model.name)?;
+    if len(old) == 0 {
+        let fields = map(model.fields, |f| ", {quoted(f.name)} {type_of(f.kind)}");
+        sqlite_run(db, "CREATE TABLE {table} (id INTEGER PRIMARY KEY AUTOINCREMENT{join(fields, "")})", [])?;
+        take_records(db, model, folder)?;
+    } else {
+        for f in model.fields {
+            follow_field(db, model, f, old)?;
+        }
+    }
+    for f in model.fields {
+        let index = quoted("{model.name}.{f.name}");
+        sqlite_run(db, "DROP INDEX IF EXISTS {index}", [])?;
+        if f.alone {
+            let twice = sqlite_query(db, "SELECT {quoted(f.name)} AS value FROM {table} WHERE {quoted(f.name)} IS NOT NULL GROUP BY 1 HAVING count(*) > 1 LIMIT 1", [])?;
+            for row in twice {
+                return Err("`{model.name}`: several records have {json_text(row["value"])} in `{f.name}`, which is now unique");
+            }
+            sqlite_run(db, "CREATE UNIQUE INDEX {index} ON {table} ({quoted(f.name)})", [])?;
+        } else {
+            match f.kind {
+                // to find fast who needs a record
+                models::Kind::Link(_) => {
+                    sqlite_run(db, "CREATE INDEX {index} ON {table} ({quoted(f.name)})", [])?;
+                }
+                _ => {}
+            }
+        }
+    }
+    return Ok();
+}
+
+/// Adds, renames or converts a column. One that the model does not have any more stays,
+/// with what it holds.
+fn follow_field(
+    db: Sqlite,
+    model: models::Model,
+    field: models::Field,
+    old: Map<String, String>,
+) -> Result<Unit, String> {
+    let table = quoted(model.name);
+    let column = quoted(field.name);
+    let kind = type_of(field.kind);
+    var has = "";
+    if contains(old, field.name) {
+        has = old[field.name];
+    } else if field.before != "" && contains(old, field.before) {
+        sqlite_run(db, "DROP INDEX IF EXISTS {quoted("{model.name}.{field.before}")}", [])?;
+        sqlite_run(db, "ALTER TABLE {table} RENAME COLUMN {quoted(field.before)} TO {column}", [])?;
+        has = old[field.before];
+    }
+    if has == "" {
+        sqlite_run(db, "ALTER TABLE {table} ADD COLUMN {column} {kind}", [])?;
+    } else if has != kind {
+        // only if each value stays the same, written another way
+        let as_text = "CAST({column} AS TEXT)";
+        let same = "(CAST(CAST({column} AS {kind}) AS TEXT) = {as_text} OR CAST({column} AS {kind}) = CAST({column} AS INTEGER) AND CAST(CAST({column} AS INTEGER) AS TEXT) = {as_text})";
+        let lost = sqlite_query(db, "SELECT id FROM {table} WHERE {column} IS NOT NULL AND NOT {same} ORDER BY id LIMIT 1", [])?;
+        for row in lost {
+            return Err("`{model.name}`: `{field.name}` of the record {json_text(row["id"])} does not fit the new kind of this field");
+        }
+        sqlite_run(db, "DROP INDEX IF EXISTS {quoted("{model.name}.{field.name}")}", [])?;
+        sqlite_run(db, "ALTER TABLE {table} ADD COLUMN _new {kind}", [])?;
+        sqlite_run(db, "UPDATE {table} SET _new = CAST({column} AS {kind})", [])?;
+        sqlite_run(db, "ALTER TABLE {table} DROP COLUMN {column}", [])?;
+        sqlite_run(db, "ALTER TABLE {table} RENAME COLUMN _new TO {column}", [])?;
+    }
+    return Ok();
+}
+
+/// What version 0.1.0 kept: a file for each model.
+fn old_file(folder: String, name: String) -> String {
+    return path_join(folder, name + ".json");
+}
+
+fn take_records(db: Sqlite, model: models::Model, folder: String) -> Result<Unit, String> {
+    let path = old_file(folder, model.name);
+    if !file_exists(path) {
+        return Ok();
+    }
+    let all = json_parse(read_file(path)?)?;
+    for one in json_list(all, "records")? {
+        var names = ["id"];
+        var values = [Json::Int(json_int(one, "id")?)];
+        for f in model.fields {
+            match one {
+                Json::Object(given) => {
+                    if contains(given, f.name) {
+                        push(names, quoted(f.name));
+                        push(values, given[f.name]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let places = join(map(names, |_| "?"), ", ");
+        sqlite_run(db, "INSERT INTO {quoted(model.name)} ({join(names, ", ")}) VALUES ({places})", values)?;
+    }
+    // the numbers go on from where they were, even if the last records were deleted
+    let last = Json::Int(json_int(all, "next")? - 1);
+    sqlite_run(db, "DELETE FROM sqlite_sequence WHERE name = ?", [Json::Text(model.name)])?;
+    sqlite_run(db, "INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", [Json::Text(model.name), last])?;
+    return Ok();
+}
+
+fn take_accounts(db: Sqlite, folder: String) -> Result<Unit, String> {
+    let path = old_file(folder, "_accounts");
+    if !file_exists(path) {
+        return Ok();
+    }
+    for one in json_list(json_parse(read_file(path)?)?, "")? {
+        let rights = unwrap_or(json_get(one, "rights"), Json::Object({}));
+        sqlite_run(db, "INSERT OR IGNORE INTO _accounts (name, admin, password, rights) VALUES (?, ?, ?, ?)", [
+            Json::Text(json_string(one, "name")?),
+            Json::Bool(json_bool(one, "admin")?),
+            Json::Text(json_string(one, "password")?),
+            Json::Text(json_text(rights)),
+        ])?;
+    }
+    return Ok();
+}
+
+/// The old files are not read again, but nothing is lost.
+fn set_aside(folder: String, all: List<models::Model>) -> Result<Unit, String> {
+    for name in web::joined(map(all, |m| m.name), ["_accounts", "_sessions", "_tries"]) {
+        let path = old_file(folder, name);
+        if file_exists(path) {
+            rename(path, path + ".old")?;
+        }
+    }
+    return Ok();
+}

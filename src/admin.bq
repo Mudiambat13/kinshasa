@@ -266,7 +266,7 @@ fn home(request: lib::Request, user: accounts::User) -> Result<lib::Response, St
     let app = request.app;
     var cards: List<String> = [];
     for m in filter(app.models, |m| user.can_read(m.name)) {
-        let n = len(request.db().all(m.name)?);
+        let n = request.db().query(m.name).count()?;
         push(cards, "<a class=\"card\" href=\"/admin/data/{m.name}\"><b>{n}</b>{web::escape(m.label)}</a>");
     }
     if len(cards) == 0 {
@@ -312,20 +312,20 @@ fn shown(request: lib::Request, field: models::Field, record: models::Record) ->
 fn records(request: lib::Request, model: models::Model, can_write: Bool) -> Result<lib::Response, String> {
     let app = request.app;
     let words = to_lower(trim(web::value(request.query, "q")));
-    var found: List<models::Record> = [];
-    for r in reverse(request.db().all(model.name)?) {
-        if words == "" || any(model.fields, |f| contains(to_lower(r.text(f.name)), words)) {
-            push(found, r);
-        }
-    }
-    let pages = max(1, (len(found) + PER_PAGE - 1) / PER_PAGE);
+    let all = request.db().query(model.name);
+    let found = match words {
+        "" => all,
+        _ => all.search(words),
+    };
+    let total = found.count()?;
+    let pages = max(1, (total + PER_PAGE - 1) / PER_PAGE);
     let asked = unwrap_or(parse_int(web::value(request.query, "page")), 1);
     let number = min(max(asked, 1), pages);
     let first = (number - 1) * PER_PAGE;
     let fields = slice(model.fields, 0, min(COLUMNS, len(model.fields)));
     let heads = map(fields, |f| "<th>{web::escape(f.label)}</th>");
     var lines: List<String> = [];
-    for r in slice(found, first, min(PER_PAGE, len(found) - first)) {
+    for r in found.sort_down("id").skip(first).limit(PER_PAGE).all()? {
         var cells: List<String> = [];
         for i in 0..len(fields) {
             var text = web::escape(shown(request, fields[i], r)?);
@@ -355,7 +355,7 @@ fn records(request: lib::Request, model: models::Model, can_write: Bool) -> Resu
         false => "",
     };
     let content = """
-    <div class="row"><h1>{label} <span class="soft">({len(found)})</span></h1>
+    <div class="row"><h1>{label} <span class="soft">({total})</span></h1>
     <form method="get"><input type="search" name="q" value="{web::escape(words)}" placeholder="{search}" aria-label="{search}"></form>
     {new}</div>
     {table}
@@ -415,9 +415,9 @@ fn input(request: lib::Request, field: models::Field, value: String, problem: St
 
 fn links(request: lib::Request, other: String, common: String, value: String) -> Result<String, String> {
     let model = request.db().model(other)?;
-    let all = reverse(request.db().all(other)?);
+    let all = request.db().query(other).sort_down("id").limit(MOST_LINKS).all()?;
     var options = [option("", "—", value == "")];
-    for r in slice(all, 0, min(MOST_LINKS, len(all))) {
+    for r in all {
         push(options, option(to_string(r.id), title_of(model, r), to_string(r.id) == value));
     }
     return Ok("<select {common}>{join(options, "")}</select>");

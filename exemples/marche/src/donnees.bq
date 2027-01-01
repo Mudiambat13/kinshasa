@@ -3,7 +3,7 @@
 import kinshasa::models;
 
 pub fn categories() -> models::Model {
-    return models::model("categories", "Catégories", [models::text("nom").labelled("Nom")]);
+    return models::model("categories", "Catégories", [models::text("nom").labelled("Nom").unique()]);
 }
 
 pub fn articles() -> models::Model {

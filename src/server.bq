@@ -259,7 +259,23 @@ fn stop(why: String) {
     exit(1);
 }
 
-pub fn start(app: lib::App, port: Int) {
+/// Saves the data in a new file, even while the site runs.
+fn copy(app: lib::App, path: String) -> Result<Unit, String> {
+    if file_exists(path) {
+        return Err(say(app, "« {path} » existe déjà.", "\"{path}\" is already there."));
+    }
+    sqlite_run(app.database().connection()?, "VACUUM INTO ?", [Json::Text(path)])?;
+    print(say(app, "Les données sont copiées dans « {path} ».", "The data is copied in \"{path}\"."));
+    return Ok();
+}
+
+pub fn start(declared: lib::App, port: Int) {
+    var app = declared;
+    // once for the whole site, and a problem is said before anybody comes
+    match declared.database().connection() {
+        Ok(db) => { app.open = Some(db); }
+        Err(why) => { stop(why); }
+    }
     var host = "127.0.0.1";
     var at = port;
     if len(args()) > 0 {
@@ -271,14 +287,21 @@ pub fn start(app: lib::App, port: Int) {
             }
             return;
         }
+        if word == "copy" && len(args()) == 2 {
+            match copy(app, args()[1]) {
+                Ok(_) => {}
+                Err(why) => { stop(why); }
+            }
+            return;
+        }
         let (given_host, given_port) = unwrap_or(web::cut(word, ":"), (host, word));
         host = given_host;
         at = unwrap_or(parse_int(given_port), -1);
         if at < 0 || at > 65535 {
             stop(say(
                 app,
-                "Écrivez `admin`, un port comme 8000, ou une adresse comme 0.0.0.0:8000.",
-                "Write `admin`, a port such as 8000, or an address such as 0.0.0.0:8000.",
+                "Écrivez `admin`, `copy FICHIER`, un port comme 8000, ou une adresse comme 0.0.0.0:8000.",
+                "Write `admin`, `copy FILE`, a port such as 8000, or an address such as 0.0.0.0:8000.",
             ));
         }
     }

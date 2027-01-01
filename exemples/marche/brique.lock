@@ -1,0 +1,7 @@
+# Written by `stone install`. Commit it; do not edit it.
+version = 1
+
+[[package]]
+name = "kinshasa"
+version = "0.2.0"
+source = "path+../.."

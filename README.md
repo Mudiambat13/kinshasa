@@ -98,7 +98,68 @@ db.change("articles", article.id, { "prix": Json::Int(600) })?;
 db.remove("articles", article.id)?;
 ```
 
-Les données vont dans le dossier `data`, un fichier JSON par modèle. Faites-en des copies.
+`.unique()` refuse deux fois la même valeur.
+
+Pour choisir, trier et compter, sans tout lire :
+
+```rust
+let pas_chers = db.query("articles")
+    .equals("en_stock", Json::Bool(true))
+    .below("prix", Json::Int(1000))
+    .sort("nom")
+    .limit(20)
+    .all()?;
+let combien = db.query("articles").holds("nom", "mangue").count()?;
+```
+
+| Méthode | Garde |
+|---|---|
+| `equals`, `differs` | la même valeur, une autre ; `Json::Null` est un champ vide |
+| `below`, `at_most`, `above`, `at_least` | plus petit, plus grand ; une date plus tôt ou plus tard |
+| `among("etat", [..])` | une de ces valeurs |
+| `holds("nom", "man")` | un texte qui contient celui-ci, majuscules ou non |
+| `search("man")` | la même chose dans tous les champs |
+| `sort`, `sort_down`, `limit`, `skip` | l'ordre, et combien |
+
+On finit par `all()`, `first()`, `count()` ou `sum("prix")`.
+
+Des changements qui vont ensemble se font tous, ou aucun :
+
+```rust
+db.transaction(|db| -> Result<Unit, String> {
+    db.change("articles", 1, { "stock": Json::Int(4) })?;
+    db.add("commandes", { "article": Json::Int(1) })?;
+    return Ok();
+})?;
+```
+
+Dedans, utilisez seulement le `db` que la fonction reçoit, et jamais `await`.
+
+Les données vont dans `data/site.db`, un fichier [SQLite](https://sqlite.org). Les valeurs
+ne sont jamais mêlées au SQL. Pour une question que ces méthodes ne savent pas poser,
+`db.connection()?` donne la base à `sqlite_query`.
+
+### Quand un modèle change
+
+Au démarrage suivant, la base suit le modèle, et garde ce qu'elle contient :
+
+| Dans le modèle | Dans la base |
+|---|---|
+| un champ nouveau | vide dans les anciens éléments |
+| `.renamed_from("ancien_nom")` | le champ change de nom |
+| un autre type | converti si aucune valeur ne change ; sinon le site ne démarre pas, et dit quel élément pose problème |
+| un champ enlevé | reste dans la base, mais ne se voit plus |
+
+Les fichiers de la version 0.1.0 sont repris tout seuls, puis renommés en `.old`.
+
+### Les copies
+
+```sh
+brique run --allow-fs --allow-net -- copy copie.db
+```
+
+Cela marche aussi pendant que le site tourne. Pour revenir à une copie, arrêtez le site,
+enlevez les fichiers `data/site.db*` et mettez la copie à la place de `data/site.db`.
 
 ### Les gabarits
 
@@ -149,12 +210,13 @@ Fait pour vous :
 - **Sur Internet, mettez devant un serveur `https`**, comme Caddy ou nginx : sans lui, les
   mots de passe voyagent en clair. Ajoutez alors `.behind_proxy()`. Ce serveur doit donner
   `Host`, `X-Forwarded-For` et `X-Forwarded-Proto`, et limiter lui-même les demandes.
-- **Ne donnez à personne le dossier `data`**, et faites-en des copies.
+- **Ne donnez à personne le dossier `data`**, ni ses [copies](#les-copies).
 
 ## Limites
 
-- Les données sont des fichiers : des milliers d'éléments, pas des millions, et un seul
-  programme à la fois. Pas encore de SQL.
+- Une seule base par site, avec SQLite : pas de PostgreSQL ni de MySQL.
+- Une recherche lit tous les éléments du modèle, et pendant une longue question les autres
+  visiteurs attendent.
 - Le journal note les actions du panneau, pas celles de vos propres pages.
 - Pas encore d'envoi de fichiers par les visiteurs, ni de double authentification.
 - Personne d'autre n'a encore relu la sécurité de ce framework.

@@ -1,8 +1,9 @@
 //! Models: what an application keeps, and the database that keeps it.
 //!
-//! Each model has a file in the folder of the data, in JSON. It suits thousands of
-//! records, and one program at a time.
+//! Everything is in one SQLite file, `site.db` in the folder of the data, with a table for
+//! each model. Values always go beside the SQL, never inside it.
 
+import store;
 import web;
 
 /// What a field holds.
@@ -25,6 +26,10 @@ pub struct Field {
     label: String,
     kind: Kind,
     required: Bool,
+    /// Can two records have the same value?
+    alone: Bool,
+    /// Its name before, if it changed.
+    before: String,
 }
 
 impl Field {
@@ -41,10 +46,24 @@ impl Field {
         copy.label = label;
         return copy;
     }
+
+    /// Two records cannot have the same value.
+    pub fn unique(self) -> Field {
+        var copy = self;
+        copy.alone = true;
+        return copy;
+    }
+
+    /// The name of this field before: what it holds is kept under the new name.
+    pub fn renamed_from(self, old: String) -> Field {
+        var copy = self;
+        copy.before = old;
+        return copy;
+    }
 }
 
 fn field(name: String, kind: Kind) -> Field {
-    return Field { name: name, label: name, kind: kind, required: true };
+    return Field { name: name, label: name, kind: kind, required: true, alone: false, before: "" };
 }
 
 /// A line of text.
@@ -103,6 +122,14 @@ pub fn model(name: String, label: String, fields: List<Field>) -> Model {
         assert(plain, "the name of a model has only a-z, 0-9 and _");
     }
     assert(name != "", "a model needs a name");
+    assert(!starts_with(name, "_") && !starts_with(name, "sqlite_"), "the name of a model starts with a letter that is not `_`, and not with `sqlite_`");
+    for i in 0..len(fields) {
+        let own = to_lower(fields[i].name);
+        assert(own != "" && own != "id" && own != "_new", "a field cannot be named `id` or `_new`, or have no name");
+        for j in 0..i {
+            assert(to_lower(fields[j].name) != own, "two fields of a model have the same name");
+        }
+    }
     return Model { name: name, label: label, fields: fields };
 }
 
@@ -164,45 +191,166 @@ pub struct Database {
     folder: String,
     models: List<Model>,
     english: Bool,
+    /// Open already; otherwise each use opens the file.
+    open: Option<Sqlite>,
 }
 
-/// What a file holds.
-struct Table {
-    next: Int,
-    records: List<Record>,
-}
-
-/// Writes a file in one step: a power cut leaves the old one or the new one.
-pub fn write_whole(path: String, text: String) -> Result<Unit, String> {
-    let new = path + ".new";
-    write_file(new, text)?;
-    return rename(new, path);
-}
-
-fn read_table(path: String) -> Result<Table, String> {
-    if !file_exists(path) {
-        return Ok(Table { next: 1, records: [] });
-    }
-    let all = match json_parse(read_file(path)?) {
-        Ok(j) => j,
-        Err(why) => Json::Text(why),
+/// A value as the field of a record: SQLite has no Bool, and keeps 2.0 as 2.
+fn from_cell(kind: Kind, cell: Json) -> Json {
+    return match (kind, cell) {
+        (Kind::YesNo, v) => Json::Bool(v != Json::Null && v != Json::Int(0)),
+        (Kind::Decimal, Json::Int(n)) => Json::Float(to_float(n)),
+        (_, v) => v,
     };
-    match all {
-        Json::Text(why) => { return Err("`{path}`: {why}"); }
-        _ => {}
+}
+
+/// Some records of a model: which ones, in what order, how many. Each method gives a new
+/// one, and nothing is read before `all`, `first`, `count` or `sum`.
+pub struct Query {
+    db: Database,
+    model: Model,
+    /// Conditions in SQL, which must all be true, and their values.
+    conditions: List<String>,
+    values: List<Json>,
+    order: List<String>,
+    most: Int,
+    skipped: Int,
+}
+
+impl Query {
+    /// The column of a field. Another name is a mistake of the program.
+    fn column(self, field: String) -> String {
+        let known: Result<String, String> = match field == "id" || any(self.model.fields, |f| f.name == field) {
+            true => Ok(store::quoted(field)),
+            false => Err("there is no field `{field}` in `{self.model.name}`; there are id, {join(map(self.model.fields, |f| f.name), ", ")}"),
+        };
+        return unwrap(known);
     }
-    var records: List<Record> = [];
-    for one in json_list(all, "records")? {
-        match one {
-            Json::Object(values) => {
-                var rest = values;
-                remove(rest, "id");
-                push(records, Record { id: json_int(one, "id")?, values: rest });
+
+    fn with(self, condition: String, values: List<Json>) -> Query {
+        var copy = self;
+        copy.conditions = web::with(self.conditions, condition);
+        copy.values = web::joined(self.values, values);
+        return copy;
+    }
+
+    /// The field has this value; `Json::Null` for an empty one.
+    pub fn equals(self, field: String, value: Json) -> Query {
+        return self.with("{self.column(field)} IS ?", [value]);
+    }
+
+    /// The field has another value, or is empty.
+    pub fn differs(self, field: String, value: Json) -> Query {
+        return self.with("{self.column(field)} IS NOT ?", [value]);
+    }
+
+    /// The field is less than this; a text comes before in the alphabet, a date is earlier.
+    pub fn below(self, field: String, value: Json) -> Query {
+        return self.with("{self.column(field)} < ?", [value]);
+    }
+
+    pub fn at_most(self, field: String, value: Json) -> Query {
+        return self.with("{self.column(field)} <= ?", [value]);
+    }
+
+    pub fn above(self, field: String, value: Json) -> Query {
+        return self.with("{self.column(field)} > ?", [value]);
+    }
+
+    pub fn at_least(self, field: String, value: Json) -> Query {
+        return self.with("{self.column(field)} >= ?", [value]);
+    }
+
+    /// The field has one of these values.
+    pub fn among(self, field: String, values: List<Json>) -> Query {
+        return self.with("{self.column(field)} IN ({join(map(values, |_| "?"), ", ")})", values);
+    }
+
+    /// The text of the field holds this one; capitals do not matter.
+    pub fn holds(self, field: String, text: String) -> Query {
+        return self.with("instr(lower({self.column(field)}), lower(?)) > 0", [Json::Text(text)]);
+    }
+
+    /// One field at least holds this text; capitals do not matter.
+    pub fn search(self, text: String) -> Query {
+        let each = map(self.model.fields, |f| "instr(lower({store::quoted(f.name)}), lower(?)) > 0");
+        return self.with("({join(each, " OR ")})", map(each, |_| Json::Text(text)));
+    }
+
+    /// From the smallest to the largest. A second one decides between equal records.
+    pub fn sort(self, field: String) -> Query {
+        var copy = self;
+        copy.order = web::with(self.order, self.column(field));
+        return copy;
+    }
+
+    /// From the largest to the smallest.
+    pub fn sort_down(self, field: String) -> Query {
+        var copy = self;
+        copy.order = web::with(self.order, self.column(field) + " DESC");
+        return copy;
+    }
+
+    /// At most this many records.
+    pub fn limit(self, most: Int) -> Query {
+        var copy = self;
+        copy.most = max(most, 0);
+        return copy;
+    }
+
+    /// Without the first ones: `.skip(20).limit(10)` is the third page of 10.
+    pub fn skip(self, number: Int) -> Query {
+        var copy = self;
+        copy.skipped = max(number, 0);
+        return copy;
+    }
+
+    /// What follows `SELECT ..`.
+    fn rest(self) -> String {
+        let all = match len(self.conditions) {
+            0 => "",
+            _ => " WHERE " + join(self.conditions, " AND "),
+        };
+        // the oldest first, and always the same order
+        let order = join(web::with(self.order, "id"), ", ");
+        return " FROM {store::quoted(self.model.name)}{all} ORDER BY {order} LIMIT {self.most} OFFSET {self.skipped}";
+    }
+
+    /// The records.
+    pub fn all(self) -> Result<List<Record>, String> {
+        let fields = self.model.fields;
+        let names = join(map(fields, |f| ", " + store::quoted(f.name)), "");
+        var records: List<Record> = [];
+        for row in sqlite_query(self.db.connection()?, "SELECT id{names}{self.rest()}", self.values)? {
+            var values: Map<String, Json> = {};
+            for f in fields {
+                values[f.name] = from_cell(f.kind, row[f.name]);
             }
-            _ => { return Err("`{path}`: a record is not an object"); }
+            push(records, Record { id: json_int(row["id"], "")?, values: values });
         }
+        return Ok(records);
     }
-    return Ok(Table { next: json_int(all, "next")?, records: records });
+
+    /// The first record, if there is one.
+    pub fn first(self) -> Result<Option<Record>, String> {
+        for r in self.limit(min(self.most, 1)).all()? {
+            return Ok(Some(r));
+        }
+        return Ok(None);
+    }
+
+    /// How many records there are, without reading them.
+    pub fn count(self) -> Result<Int, String> {
+        let rows = sqlite_query(self.db.connection()?, "SELECT count(*) AS n FROM (SELECT id{self.rest()})", self.values)?;
+        return json_int(rows[0]["n"], "");
+    }
+
+    /// The sum of a field that holds numbers; 0 if there is no record.
+    pub fn sum(self, field: String) -> Result<Float, String> {
+        let column = self.column(field);
+        let rows = sqlite_query(self.db.connection()?, "SELECT total({column}) AS n FROM (SELECT {column}{self.rest()})", self.values)?;
+        return json_float(rows[0]["n"], "");
+    }
 }
 
 impl Database {
@@ -215,84 +363,115 @@ impl Database {
         return Err("there is no model `{name}`");
     }
 
-    fn path(self, model: String) -> Result<String, String> {
-        // the name becomes a file: only one of those the program declares
-        return Ok(path_join(self.folder, self.model(model)?.name + ".json"));
+    /// The SQLite database, for what the rest does not do: see `sqlite_query`. The tables
+    /// whose names start with `_` belong to the framework.
+    pub fn connection(self) -> Result<Sqlite, String> {
+        return match self.open {
+            Some(db) => Ok(db),
+            None => store::open(self.folder, self.models),
+        };
     }
 
-    /// What a model keeps. A field added to the model since then is empty.
-    fn read(self, model: String) -> Result<Table, String> {
-        let fields = self.model(model)?.fields;
-        var table = read_table(self.path(model)?)?;
-        for i in 0..len(table.records) {
-            for f in fields {
-                if !contains(table.records[i].values, f.name) {
-                    table.records[i].values[f.name] = match f.kind {
-                        Kind::YesNo => Json::Bool(false),
-                        _ => Json::Null,
-                    };
-                }
-            }
-        }
-        return Ok(table);
+    /// The same one, which keeps the file open.
+    pub fn opened(self) -> Result<Database, String> {
+        var copy = self;
+        copy.open = Some(self.connection()?);
+        return Ok(copy);
     }
 
-    fn write(self, model: String, table: Table) -> Result<Unit, String> {
-        create_dir(self.folder)?;
-        let all = Json::Object({ "next": Json::Int(table.next), "records": list(table.records) });
-        return write_whole(self.path(model)?, json_pretty(all));
+    /// The records of a model, to choose among them.
+    pub fn query(self, model: String) -> Query {
+        return Query {
+            db: self,
+            model: unwrap(self.model(model)),
+            conditions: [],
+            values: [],
+            order: [],
+            // without end, for SQLite
+            most: 9223372036854775807,
+            skipped: 0,
+        };
     }
 
     /// Every record, the oldest first.
     pub fn all(self, model: String) -> Result<List<Record>, String> {
-        return Ok(self.read(model)?.records);
+        self.model(model)?;
+        return self.query(model).all();
     }
 
     pub fn find(self, model: String, id: Int) -> Result<Option<Record>, String> {
-        for r in self.all(model)? {
-            if r.id == id {
-                return Ok(Some(r));
-            }
-        }
-        return Ok(None);
+        self.model(model)?;
+        return self.query(model).equals("id", Json::Int(id)).first();
+    }
+
+    /// Runs `f` with this database: everything it changes is kept, or nothing if it gives an
+    /// `Err` or stops with an error.
+    ///
+    /// Only use the database that `f` receives, and no `await`: meanwhile the other visitors
+    /// cannot write.
+    pub fn transaction<T>(self, f: fn(Database) -> Result<T, String>) -> Result<T, String> {
+        // its own connection: what the others do is not part of it
+        let db = store::open(self.folder, self.models)?;
+        sqlite_run(db, "BEGIN IMMEDIATE", [])?;
+        var own = self;
+        own.open = Some(db);
+        let given = match attempt(|| f(own)) {
+            Ok(r) => r,
+            Err(why) => Err(why),
+        };
+        let end = match is_ok(given) {
+            true => "COMMIT",
+            false => "ROLLBACK",
+        };
+        let ended = sqlite_run(db, end, []);
+        close(db);
+        ended?;
+        return given;
     }
 
     /// Keeps a new record. The `Err` says what is wrong with the values.
     pub fn add(self, model: String, values: Map<String, Json>) -> Result<Record, String> {
-        let good = self.complete(model, values)?;
-        var table = self.read(model)?;
-        let record = Record { id: table.next, values: good };
-        table.records = web::with(table.records, record);
-        table.next += 1;
-        self.write(model, table)?;
-        return Ok(record);
+        let db = self.opened()?;
+        let good = db.complete(model, values, 0)?;
+        let names = keys(good);
+        let columns = join(map(names, |n| store::quoted(n)), ", ");
+        let places = join(map(names, |_| "?"), ", ");
+        let sql = "INSERT INTO {store::quoted(model)} ({columns}) VALUES ({places}) RETURNING id";
+        let rows = sqlite_query(db.connection()?, sql, map(names, |n| good[n]))?;
+        return Ok(Record { id: json_int(rows[0]["id"], "")?, values: good });
     }
 
     /// Changes the fields that `values` has; the others stay.
     pub fn change(self, model: String, id: Int, values: Map<String, Json>) -> Result<Record, String> {
-        var table = self.read(model)?;
-        for i in 0..len(table.records) {
-            if table.records[i].id == id {
-                var all = table.records[i].values;
+        let db = self.opened()?;
+        match db.find(model, id)? {
+            Some(old) => {
+                var all = old.values;
                 for k in keys(values) {
                     all[k] = values[k];
                 }
-                let record = Record { id: id, values: self.complete(model, all)? };
-                table.records[i] = record;
-                self.write(model, table)?;
-                return Ok(record);
+                let good = db.complete(model, all, id)?;
+                // only these: somebody else may be changing the others
+                let names = keys(values);
+                if len(names) > 0 {
+                    let places = join(map(names, |n| store::quoted(n) + " = ?"), ", ");
+                    let given = web::with(map(names, |n| good[n]), Json::Int(id));
+                    sqlite_run(db.connection()?, "UPDATE {store::quoted(model)} SET {places} WHERE id = ?", given)?;
+                }
+                return Ok(Record { id: id, values: good });
             }
+            None => { return Err("there is no record {id} in `{model}`"); }
         }
-        return Err("there is no record {id} in `{model}`");
     }
 
     /// Forgets a record, unless another one is linked to it.
     pub fn remove(self, model: String, id: Int) -> Result<Unit, String> {
+        let db = self.opened()?;
+        db.model(model)?;
         for m in self.models {
             for f in m.fields {
                 if f.kind == Kind::Link(model) {
-                    let name = f.name;
-                    if any(self.all(m.name)?, |r| r.number(name) == id) {
+                    if is_some(db.query(m.name).equals(f.name, Json::Int(id)).first()?) {
                         return Err(self.say(
                             "un élément de « {m.label} » en a besoin",
                             "something in \"{m.label}\" needs it",
@@ -301,9 +480,8 @@ impl Database {
                 }
             }
         }
-        var table = self.read(model)?;
-        table.records = filter(table.records, |r| r.id != id);
-        return self.write(model, table);
+        sqlite_run(db.connection()?, "DELETE FROM {store::quoted(model)} WHERE id = ?", [Json::Int(id)])?;
+        return Ok();
     }
 
     fn say(self, french: String, english: String) -> String {
@@ -313,8 +491,9 @@ impl Database {
         return french;
     }
 
-    /// The values with nothing missing, or the first thing that is wrong.
-    fn complete(self, model: String, values: Map<String, Json>) -> Result<Map<String, Json>, String> {
+    /// The values with nothing missing, or the first thing that is wrong. `id` is the record
+    /// that will have them, 0 for a new one.
+    fn complete(self, model: String, values: Map<String, Json>, id: Int) -> Result<Map<String, Json>, String> {
         let m = self.model(model)?;
         for name in keys(values) {
             if !any(m.fields, |f| f.name == name) {
@@ -329,11 +508,18 @@ impl Database {
             };
             let value = match (f.kind, given) {
                 (Kind::YesNo, Json::Null) => Json::Bool(false),
+                (Kind::Decimal, Json::Int(n)) => Json::Float(to_float(n)),
                 (_, v) => v,
             };
             match self.problem(f, value)? {
                 Some(why) => { return Err("{f.label} : {why}"); }
                 None => {}
+            }
+            if f.alone && value != Json::Null {
+                let same = self.query(model).equals(f.name, value).differs("id", Json::Int(id));
+                if is_some(same.first()?) {
+                    return Err("{f.label} : {self.say("cette valeur est déjà prise", "this value is already used")}");
+                }
             }
             all[f.name] = value;
         }
