@@ -215,6 +215,7 @@ Fait pour vous :
 ## Limites
 
 - Une seule base par site, avec SQLite : pas de PostgreSQL ni de MySQL.
+- Un tri met les majuscules avant les minuscules, et « É » après « Z ».
 - Une recherche lit tous les éléments du modèle, et pendant une longue question les autres
   visiteurs attendent.
 - Le journal note les actions du panneau, pas celles de vos propres pages.
