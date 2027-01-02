@@ -234,7 +234,7 @@ brique run --allow-fs --allow-net -- copy copie.db
 ```
 
 Cela marche aussi pendant que le site tourne. Les images vont à côté, dans
-`copie.db.images`. Pour revenir à une copie, arrêtez le site,
+`copie.db.images`, et les documents dans `copie.db.documents`. Pour revenir à une copie, arrêtez le site,
 enlevez les fichiers `data/site.db*` et mettez la copie à la place de `data/site.db`, et ses images dans
 `data/images`.
 
@@ -263,6 +263,14 @@ brique build --release --allow-fs --allow-net
 ```
 
 Gardez à côté les dossiers `templates`, `static` et `data`.
+
+## Fichiers, export et API
+
+- `models::file("cv")` : un document privé (PDF, Word, Excel…), envoyé par le panneau.
+- Sous chaque liste du panneau : l'export CSV pour Excel.
+- `.api("articles", ["nom", "prix"])` : ces champs, lisibles par **tout le monde** en JSON.
+
+Voir la [documentation](https://mudiambat13.github.io/kinshasa/fichiers/).
 
 ## Sécurité
 
@@ -293,11 +301,10 @@ Fait pour vous :
 ## Limites
 
 - Une seule base par site, avec SQLite : pas de PostgreSQL ni de MySQL.
-- Un tri met les majuscules avant les minuscules, et « É » après « Z ».
 - Une recherche lit tous les éléments du modèle, et pendant une longue question les autres
   visiteurs attendent.
 - Le journal note les actions du panneau, pas celles de vos propres pages.
-- Pas d'autres fichiers que des images. Celles qui bougent gardent leur taille, et celles
+- Les images animées gardent leur taille, et celles
   envoyées avant la version 0.4.0 aussi.
 - Réduire une très grande photo prend 400 Mo de mémoire un instant.
 - Pas encore de double authentification.

@@ -7,6 +7,8 @@ import media;
 import models;
 import web;
 
+/// The invisible mark that starts a file in UTF-8.
+const BOM: String = "﻿";
 const PER_PAGE: Int = 50;
 /// Records offered in the list of a link.
 const MOST_LINKS: Int = 1000;
@@ -196,8 +198,12 @@ fn inside(request: lib::Request, user: accounts::User, sent: Bool) -> Result<lib
         if len(rest) == 2 && !sent {
             return records(request, model, can_write);
         }
+        if len(rest) == 3 && rest[2] == "export" && !sent {
+            return export(request, model);
+        }
         let adds = len(rest) == 3 && rest[2] == "new";
-        if !can_write && (sent || adds || len(rest) > 3) {
+        let reads = !sent && len(rest) == 5 && rest[3] == "file";
+        if !can_write && !reads && (sent || adds || len(rest) > 3) {
             return forbidden(request);
         }
         if adds {
@@ -208,6 +214,14 @@ fn inside(request: lib::Request, user: accounts::User, sent: Bool) -> Result<lib
                 Some(record) => {
                     if len(rest) == 3 {
                         return edit(request, model, Some(record), sent, can_write);
+                    }
+                    if reads {
+                        for f in filter(model.fields, |f| f.name == rest[4] && f.kind == models::Kind::File) {
+                            let address = record.text(f.name);
+                            let parts = split(address, ".");
+                            let name = "{model.name}-{record.id}-{f.name}.{parts[len(parts) - 1]}";
+                            return download(request, address, name);
+                        }
                     }
                     if len(rest) == 4 && rest[3] == "delete" {
                         return delete(request, model, record, sent);
@@ -289,6 +303,97 @@ fn title_of(model: models::Model, record: models::Record) -> String {
     return text;
 }
 
+/// A document, which a browser saves and never shows.
+pub fn download(request: lib::Request, address: String, name: String) -> Result<lib::Response, String> {
+    match media::document_of(request.app.data, address) {
+        Some(path) => {
+            // nothing in a name can end the header
+            let safe = join(map(chars(name), |c| match c == '"' || c == '\\' || c == '\r' || c == '\n' {
+                true => "_",
+                false => to_string(c),
+            }), "");
+            let headers = {
+                "Content-Type": "application/octet-stream",
+                "Content-Disposition": "attachment; filename=\"{safe}\"",
+                "Content-Security-Policy": "default-src 'none'; sandbox",
+                "Cache-Control": "no-store",
+            };
+            return Ok(lib::Response { status: 200, headers: headers, body: "", file: path });
+        }
+        None => { return lib::not_found(); }
+    }
+}
+
+/// A cell of a CSV file. A spreadsheet runs a text that starts like a formula, and a
+/// visitor may have written it: such a text is marked as a text.
+fn cell(value: String, free: Bool) -> String {
+    var safe = value;
+    if free && any(["=", "+", "-", "@", "\t", "\r", "\n"], |start| starts_with(value, start)) {
+        safe = "'" + value;
+    }
+    return "\"" + replace(safe, "\"", "\"\"") + "\"";
+}
+
+/// Every record of a model, or those of a search, for a spreadsheet.
+fn export(request: lib::Request, model: models::Model) -> Result<lib::Response, String> {
+    let app = request.app;
+    // Excel in French separates with `;`, and writes a comma in a number
+    let between = say(app, ";", ",");
+    let words = to_lower(trim(web::value(request.query, "q")));
+    var found = request.db().query(model.name);
+    if words != "" {
+        found = found.search(words);
+    }
+    var titles: Map<String, String> = {};
+    for f in model.fields {
+        match f.kind {
+            models::Kind::Link(other) => {
+                let target = request.db().model(other)?;
+                for r in request.db().all(other)? {
+                    titles["{other} {r.id}"] = title_of(target, r);
+                }
+            }
+            _ => {}
+        }
+    }
+    let heads = web::joined(["id"], map(model.fields, |f| f.label));
+    var lines = [join(map(heads, |h| cell(h, true)), between)];
+    for r in found.all()? {
+        var cells = [cell(to_string(r.id), false)];
+        for f in model.fields {
+            // a number of ours can start with `-` without being a formula
+            let free = f.kind != models::Kind::Number && f.kind != models::Kind::Decimal;
+            let value = match f.kind {
+                models::Kind::YesNo => match r.yes(f.name) {
+                    true => say(app, "oui", "yes"),
+                    false => say(app, "non", "no"),
+                },
+                models::Kind::Link(other) => web::value(titles, "{other} {r.number(f.name)}"),
+                models::Kind::Decimal => match app.english {
+                    true => r.text(f.name),
+                    false => replace(r.text(f.name), ".", ","),
+                },
+                // its address inside the site would say nothing
+                models::Kind::File => match r.text(f.name) {
+                    "" => "",
+                    _ => say(app, "fichier joint", "attached file"),
+                },
+                _ => r.text(f.name),
+            };
+            push(cells, cell(value, free));
+        }
+        push(lines, join(cells, between));
+    }
+    note_event(request, "exported", "{model.label} ({len(lines) - 1})")?;
+    // the first mark says to Excel that the accents are in UTF-8
+    let headers = {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": "attachment; filename=\"{model.name}.csv\"",
+    };
+    let body = BOM + join(lines, "\r\n") + "\r\n";
+    return Ok(private(lib::Response { status: 200, headers: headers, body: body, file: "" }));
+}
+
 /// A value as a list shows it.
 fn shown(request: lib::Request, field: models::Field, record: models::Record) -> Result<String, String> {
     match field.kind {
@@ -302,6 +407,12 @@ fn shown(request: lib::Request, field: models::Field, record: models::Record) ->
             return Ok(match request.db().find(other, record.number(field.name))? {
                 Some(r) => title_of(request.db().model(other)?, r),
                 None => "",
+            });
+        }
+        models::Kind::File => {
+            return Ok(match record.text(field.name) {
+                "" => "",
+                _ => say(request.app, "fichier joint", "attached file"),
             });
         }
         _ => {}
@@ -367,6 +478,7 @@ fn records(request: lib::Request, model: models::Model, can_write: Bool) -> Resu
     {new}</div>
     {table}
     <p>{turn}</p>
+    <p><a href="/admin/data/{model.name}/export?q={url_encode(words)}">{say(app, "Exporter en CSV (Excel)", "Export as CSV (Excel)")}</a></p>
     """;
     return page(request, model.label, content);
 }
@@ -380,7 +492,13 @@ fn option(value: String, label: String, chosen: Bool) -> String {
 }
 
 /// The place where a field is written.
-fn input(request: lib::Request, field: models::Field, value: String, problem: String) -> Result<String, String> {
+fn input(
+    request: lib::Request,
+    field: models::Field,
+    value: String,
+    problem: String,
+    link: String,
+) -> Result<String, String> {
     let app = request.app;
     let name = web::escape(field.name);
     let safe = web::escape(value);
@@ -421,6 +539,25 @@ fn input(request: lib::Request, field: models::Field, value: String, problem: St
             };
             return Ok("<label>{label}{free}{now}<input type=\"file\" name=\"{name}\" accept=\"{media::KINDS}\"{must}>{error}</label>{choice}");
         }
+        models::Kind::File => {
+            var now = "";
+            var choice = "";
+            if value != "" {
+                now = "<br><a href=\"{link}\">{say(app, "Télécharger le fichier", "Download the file")}</a>";
+                if !field.required {
+                    choice = "<label class=\"tick\"><input type=\"checkbox\" name=\"remove_{name}\" value=\"1\">{say(app, "Enlever le fichier", "Remove the file")}</label>";
+                }
+            }
+            let must = match value {
+                "" => needed,
+                _ => "",
+            };
+            let free = match field.required {
+                true => "",
+                false => " <span class=\"soft\">({say(app, "facultatif", "optional")})</span>",
+            };
+            return Ok("<label>{label}{free}{now}<input type=\"file\" name=\"{name}\" accept=\"{media::document_kinds()}\"{must}>{error}</label>{choice}");
+        }
         _ => {}
     }
     let place = match field.kind {
@@ -457,6 +594,13 @@ fn forget_all(request: lib::Request, addresses: List<String>) -> Result<Unit, St
     return Ok();
 }
 
+fn forget_files(request: lib::Request, addresses: List<String>) -> Result<Unit, String> {
+    for address in addresses {
+        request.db().forget_file(address)?;
+    }
+    return Ok();
+}
+
 /// The names of the fields that are not the same.
 fn changes(old: models::Record, new: models::Record) -> List<String> {
     return filter(keys(new.values), |k| !contains(old.values, k) || old.values[k] != new.values[k]);
@@ -477,6 +621,30 @@ fn edit(
         // the addresses of the images kept now, and of those that they replace
         var added: List<String> = [];
         var replaced: List<String> = [];
+        var new_files: List<String> = [];
+        var old_files: List<String> = [];
+        for f in filter(model.fields, |f| f.kind == models::Kind::File && len(wrong) == 0) {
+            let old = match record {
+                Some(r) => r.text(f.name),
+                None => "",
+            };
+            match request.file(f.name) {
+                Ok(Some(address)) => {
+                    values[f.name] = Json::Text(address);
+                    push(new_files, address);
+                    push(old_files, old);
+                }
+                Ok(None) => {
+                    if !f.required && request.field("remove_" + f.name) != "" {
+                        values[f.name] = Json::Null;
+                        push(old_files, old);
+                    } else if f.required && old == "" {
+                        wrong[f.name] = say(app, "il faut choisir un fichier", "a file is needed");
+                    }
+                }
+                Err(why) => { wrong[f.name] = why; }
+            }
+        }
         for f in filter(model.fields, |f| f.kind == models::Kind::Image && len(wrong) == 0) {
             let old = match record {
                 Some(r) => r.text(f.name),
@@ -502,6 +670,7 @@ fn edit(
         problems = wrong;
         if len(wrong) > 0 {
             forget_all(request, added)?;
+            forget_files(request, new_files)?;
         }
         if len(wrong) == 0 {
             let done = match record {
@@ -511,6 +680,7 @@ fn edit(
             match done {
                 Ok(r) => {
                     forget_all(request, replaced)?;
+                    forget_files(request, old_files)?;
                     let (action, changed) = match record {
                         Some(old) => ("changed", " ({join(changes(old, r), ", ")})"),
                         None => ("added", ""),
@@ -520,6 +690,7 @@ fn edit(
                 }
                 Err(why) => {
                     forget_all(request, added)?;
+                    forget_files(request, new_files)?;
                     message = why;
                 }
             }
@@ -529,12 +700,17 @@ fn edit(
     }
     var inputs: List<String> = [];
     for f in model.fields {
-        let value = match (sent && f.kind != models::Kind::Image, record) {
+        let upload = f.kind == models::Kind::Image || f.kind == models::Kind::File;
+        let value = match (sent && !upload, record) {
             (true, _) => web::value(request.form, f.name),
             (false, Some(r)) => r.text(f.name),
             (false, None) => "",
         };
-        push(inputs, input(request, f, value, web::value(problems, f.name))?);
+        let link = match record {
+            Some(r) => "/admin/data/{model.name}/{r.id}/file/{f.name}",
+            None => "",
+        };
+        push(inputs, input(request, f, value, web::value(problems, f.name), link)?);
     }
     let (title, more) = match record {
         Some(r) => (
@@ -547,7 +723,7 @@ fn edit(
         true => ("<fieldset>", "</fieldset><button>{say(app, "Enregistrer", "Save")}</button>{more}"),
         false => ("<fieldset disabled>", "</fieldset>"),
     };
-    let encoding = match any(model.fields, |f| f.kind == models::Kind::Image) {
+    let encoding = match any(model.fields, |f| f.kind == models::Kind::Image || f.kind == models::Kind::File) {
         true => " enctype=\"multipart/form-data\"",
         false => "",
     };
@@ -577,6 +753,8 @@ fn delete(
             Ok(_) => {
                 let images = filter(model.fields, |f| f.kind == models::Kind::Image);
                 forget_all(request, map(images, |f| record.text(f.name)))?;
+                let documents = filter(model.fields, |f| f.kind == models::Kind::File);
+                forget_files(request, map(documents, |f| record.text(f.name)))?;
                 note_event(request, "deleted", "{model.label} n° {record.id} {title_of(model, record)}")?;
                 return go("/admin/data/{model.name}");
             }

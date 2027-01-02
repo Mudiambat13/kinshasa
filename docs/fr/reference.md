@@ -15,6 +15,7 @@
 | `uploads(mo)` | taille d'un formulaire avec fichiers, de 1 à 100 Mo |
 | `images_up_to(points)` | côté des images gardées, de 100 à 8000 (1600) |
 | `limit(n)` | demandes par minute et par visiteur (600 ; 0 : sans limite) |
+| `api(modele, champs)` | ce que [tout le monde peut lire](fichiers.md#api-json) |
 | `https(certificat, cle)` | `https` sans serveur devant |
 | `behind_proxy()` | un serveur est placé devant |
 | `policy(regle)` | la règle `Content-Security-Policy` |
@@ -23,7 +24,7 @@
 
 ## La demande : `kinshasa::Request`
 
-`db()`, `param(nom)`, `number(nom)`, `field(nom)`, `image(nom)`, `render(page, valeurs)`,
+`db()`, `param(nom)`, `number(nom)`, `field(nom)`, `image(nom)`, `file(nom)`, `send_file(adresse, nom)`, `render(page, valeurs)`,
 `log_in(nom, passe, reponse)`, `log_out(reponse)`, `with_file(champ, chemin)`.
 
 ## La réponse : `kinshasa::Response`

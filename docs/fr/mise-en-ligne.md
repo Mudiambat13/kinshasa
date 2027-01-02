@@ -53,11 +53,11 @@ choix le plus éprouvé.
 ./build/mon-site copy copie.db
 ```
 
-Cela marche pendant que le site tourne. Les images sont copiées dans `copie.db.images`.
+Cela marche pendant que le site tourne. Les images sont copiées dans `copie.db.images`, et les documents dans
+`copie.db.documents` (à remettre dans `data/documents`).
 Pour revenir à une copie : arrêtez le site, enlevez les fichiers `data/site.db*`, mettez la
 copie à la place de `data/site.db` et ses images dans `data/images`.
 
 ## Limites
 
-Une seule base SQLite par site. Un tri met les majuscules avant les minuscules, et « É »
-après « Z ».
+Une seule base SQLite par site.

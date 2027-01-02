@@ -59,6 +59,7 @@ nav:
       - Modèles et données: modeles.md
       - Administration et comptes: administration.md
       - Images: images.md
+      - Fichiers, export et API: fichiers.md
   - En production:
       - Sécurité: securite.md
       - Mise en ligne: mise-en-ligne.md

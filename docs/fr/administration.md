@@ -13,7 +13,8 @@ pendant la saisie). Lancez ensuite le site et ouvrez `/admin`.
 
 ## Ce que fait le panneau
 
-- listes, recherche, formulaires vérifiés, photos ;
+- listes, recherche, formulaires vérifiés, photos et [documents](fichiers.md) ;
+- [export CSV](fichiers.md#export-pour-excel) pour Excel ;
 - comptes et droits : pour chaque modèle, rien, voir, ou voir et changer ;
 - un journal : qui est entré, qui a changé quoi, les essais refusés.
 

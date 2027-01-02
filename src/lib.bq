@@ -12,6 +12,7 @@
 
 import accounts;
 import admin;
+import api;
 import media;
 import models;
 import server;
@@ -67,6 +68,8 @@ pub struct App {
     /// Addresses whose files are sent as they are, with their folders.
     statics: List<(String, String)>,
     with_admin: Bool,
+    /// Models that other programs can read, with the fields they see.
+    open_models: List<(String, List<String>)>,
     english: Bool,
     debugging: Bool,
     /// Bytes in a form with files; 0 to refuse files.
@@ -96,6 +99,7 @@ impl App {
             templates: "templates",
             statics: [],
             with_admin: false,
+            open_models: [],
             english: false,
             debugging: false,
             largest: 0,
@@ -136,7 +140,7 @@ impl App {
     pub fn model(self, model: models::Model) -> App {
         var app = self;
         app.models = web::with(self.models, model);
-        if app.largest == 0 && any(model.fields, |f| f.kind == models::Kind::Image) {
+        if app.largest == 0 && any(model.fields, |f| f.kind == models::Kind::Image || f.kind == models::Kind::File) {
             app.largest = 10 * 1024 * 1024;
         }
         return app;
@@ -146,6 +150,14 @@ impl App {
     pub fn admin(self) -> App {
         var app = self;
         app.with_admin = true;
+        return app;
+    }
+
+    /// Lets everybody read these fields of a model, as JSON, at `/api/<model>` and
+    /// `/api/<model>/<id>`. Nothing is open without this, and nothing can be changed.
+    pub fn api(self, model: String, fields: List<String>) -> App {
+        var app = self;
+        app.open_models = web::with(self.open_models, (model, fields));
         return app;
     }
 
@@ -288,6 +300,21 @@ impl Request {
             return Ok(None);
         }
         return Ok(Some(media::keep(self.app, self.files[name])?));
+    }
+
+    /// Keeps the document chosen in a field of a form, and gives its address for a record;
+    /// `None` if no file was chosen. The `Err` is for people.
+    pub fn file(self, name: String) -> Result<Option<String>, String> {
+        if !contains(self.files, name) {
+            return Ok(None);
+        }
+        return Ok(Some(media::keep_document(self.app, self.files[name])?));
+    }
+
+    /// Sends a document to download, under this name. Anybody who reaches your page gets it:
+    /// check first who is asking.
+    pub fn send_file(self, address: String, name: String) -> Result<Response, String> {
+        return admin::download(self, address, name);
     }
 
     /// The same request with this file in a field, for the tests.

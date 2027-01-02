@@ -30,6 +30,7 @@ nav:
       - Models and data: models.md
       - Administration and accounts: administration.md
       - Images: images.md
+      - Files, export and API: files.md
   - In production:
       - Security: security.md
       - Going online: deployment.md

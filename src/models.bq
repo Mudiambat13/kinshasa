@@ -19,6 +19,8 @@ pub enum Kind {
     Choice(List<String>),
     /// The address of an image, such as `/media/..png`.
     Image,
+    /// The address of a document, such as a PDF. Only the panel sends it.
+    File,
     /// The number of a record of this model.
     Link(String),
 }
@@ -107,6 +109,12 @@ pub fn choice(name: String, among: List<String>) -> Field {
 /// An image, such as a photo. Its value is the address where the visitors see it.
 pub fn image(name: String) -> Field {
     return field(name, Kind::Image);
+}
+
+/// A document, such as a PDF or a spreadsheet. Unlike an image, nobody sees it from its
+/// address: the panel sends it to those who can see the model.
+pub fn file(name: String) -> Field {
+    return field(name, Kind::File);
 }
 
 /// A record of another model.
@@ -281,26 +289,47 @@ impl Query {
 
     /// One field at least holds this text; capitals do not matter.
     pub fn search(self, text: String) -> Query {
-        // the address of an image says nothing
-        let fields = filter(self.model.fields, |f| f.kind != Kind::Image);
+        // the address of an image or of a document says nothing
+        let fields = filter(self.model.fields, |f| f.kind != Kind::Image && f.kind != Kind::File);
+        return self.search_in(map(fields, |f| f.name), text);
+    }
+
+    /// As `search`, in these fields only.
+    pub fn search_in(self, fields: List<String>, text: String) -> Query {
         if len(fields) == 0 {
             return self.with("0", []);
         }
-        let each = map(fields, |f| "instr(lower({store::quoted(f.name)}), lower(?)) > 0");
+        let each = map(fields, |f| "instr(lower({self.column(f)}), lower(?)) > 0");
         return self.with("({join(each, " OR ")})", map(each, |_| Json::Text(text)));
     }
 
-    /// From the smallest to the largest. A second one decides between equal records.
+    /// How to order by a field: texts without caring for accents and capitals.
+    fn ordered(self, field: String, way: String) -> List<String> {
+        let column = self.column(field);
+        for f in filter(self.model.fields, |f| f.name == field) {
+            match f.kind {
+                Kind::Text | Kind::LongText | Kind::Choice(_) => {
+                    // between "cote" and "côté", always the same order
+                    return [store::plain(column) + way, column + way];
+                }
+                _ => {}
+            }
+        }
+        return [column + way];
+    }
+
+    /// From the smallest to the largest; in a text, `é` counts as `e`. A second one decides
+    /// between equal records.
     pub fn sort(self, field: String) -> Query {
         var copy = self;
-        copy.order = web::with(self.order, self.column(field));
+        copy.order = web::joined(self.order, self.ordered(field, ""));
         return copy;
     }
 
     /// From the largest to the smallest.
     pub fn sort_down(self, field: String) -> Query {
         var copy = self;
-        copy.order = web::with(self.order, self.column(field) + " DESC");
+        copy.order = web::joined(self.order, self.ordered(field, " DESC"));
         return copy;
     }
 
@@ -575,6 +604,10 @@ impl Database {
                 true => "",
                 false => self.say("cette image n'existe pas", "there is no such image"),
             },
+            (Kind::File, Json::Text(t)) => match is_some(media::document_of(self.folder, t)) {
+                true => "",
+                false => self.say("ce fichier n'existe pas", "there is no such file"),
+            },
             (Kind::Link(other), Json::Int(id)) => match is_some(self.find(other, id)?) {
                 true => "",
                 false => self.say("cet élément n'existe pas", "there is no such record"),
@@ -595,8 +628,13 @@ impl Database {
         return media::forget(self, address);
     }
 
+    /// Deletes a document, unless a record still holds it. Not in a transaction.
+    pub fn forget_file(self, address: String) -> Result<Unit, String> {
+        return media::forget_document(self, address);
+    }
+
     /// The values of a form, and what is wrong with each field that is not right. The fields
-    /// that hold an image are not there: see `Request.image`.
+    /// that hold an image or a document are not there: see `Request.image` and `Request.file`.
     pub fn read_form(
         self,
         model: String,
@@ -604,7 +642,7 @@ impl Database {
     ) -> Result<(Map<String, Json>, Map<String, String>), String> {
         var values: Map<String, Json> = {};
         var problems: Map<String, String> = {};
-        for f in filter(self.model(model)?.fields, |f| f.kind != Kind::Image) {
+        for f in filter(self.model(model)?.fields, |f| f.kind != Kind::Image && f.kind != Kind::File) {
             let written = web::value(form, f.name);
             let short = trim(written);
             let value = match f.kind {

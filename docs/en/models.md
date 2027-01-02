@@ -28,6 +28,7 @@ The name of a model has only `a-z`, `0-9` and `_`.
 | `yes_no`, `date` | yes or no; a day written `2027-01-31` |
 | `choice("state", ["received", "delivered"])` | one text among several |
 | `image("photo")` | an [image](images.md) |
+| `file("cv")` | a private [document](files.md) |
 | `link("category", "categories")` | a record of another model |
 
 `.optional()` allows an empty field, `.unique()` refuses the same value twice,
@@ -69,6 +70,8 @@ let how_many = db.query("articles").holds("name", "mango").count()?;
 | `holds("name", "man")` | a text containing this one, capitals or not |
 | `search("man")` | the same in all fields |
 | `sort`, `sort_down`, `limit`, `skip` | the order, and how many |
+
+When sorting, "é" counts as "e" and capitals do not matter.
 
 End with `all()`, `first()`, `count()` or `sum("price")`.
 

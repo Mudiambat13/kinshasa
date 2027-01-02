@@ -52,10 +52,11 @@ choice.
 ./build/my-site copy copy.db
 ```
 
-This works while the site runs. Images are copied into `copy.db.images`. To go back to a copy:
+This works while the site runs. Images are copied into `copy.db.images`, and documents into `copy.db.documents` (to put back in
+`data/documents`). To go back to a copy:
 stop the site, remove the `data/site.db*` files, put the copy in place of `data/site.db` and
 its images in `data/images`.
 
 ## Limits
 
-One SQLite database per site. Sorting puts capitals before small letters, and "É" after "Z".
+One SQLite database per site.

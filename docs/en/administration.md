@@ -53,3 +53,5 @@ kinshasa::App::new("My site")
 
 `kinshasa::create_user(app, name, password, false)` creates an account from code, and
 `request.log_out(response)` logs the person out.
+
+The panel also keeps [documents](files.md) and exports each list to [CSV](files.md#export-for-excel).

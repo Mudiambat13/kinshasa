@@ -11,6 +11,18 @@ const SMALL: Int = 480;
 /// For the choice of a file: an iPhone then sends a JPEG instead of its own format.
 pub const KINDS: String = "image/jpeg,image/png,image/webp,image/gif";
 
+/// What a document can be. A browser never runs them here: they are only downloaded.
+fn documents() -> List<String> {
+    return ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "txt", "csv", "zip"];
+}
+/// Their addresses, which the server does not answer by itself.
+const PRIVATE: String = "/documents/";
+
+/// For the choice of a document.
+pub fn document_kinds() -> String {
+    return join(map(documents(), |end| "." + end), ",");
+}
+
 /// A file that came in a form. It only stays until the answer.
 pub struct Upload {
     /// The name that the visitor gives to it. Anything can be written there: never use it
@@ -114,6 +126,77 @@ pub fn keep(app: lib::App, upload: Upload) -> Result<String, String> {
             ));
         }
     }
+}
+
+fn is_token(text: String) -> Bool {
+    return len(text) == 32 && all(chars(text), |c| (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'));
+}
+
+/// The file of a document, from its address; `None` if it cannot be one of ours.
+pub fn document_of(data: String, address: String) -> Option<String> {
+    if !starts_with(address, PRIVATE) {
+        return None;
+    }
+    let name = substr(address, len(PRIVATE), len(address) - len(PRIVATE));
+    match web::cut(name, ".") {
+        Some((start, end)) => {
+            let path = path_join(path_join(data, "documents"), name);
+            if is_token(start) && web::among(documents(), end) && file_exists(path) {
+                return Some(path);
+            }
+        }
+        None => {}
+    }
+    return None;
+}
+
+/// Keeps a document and gives its address. Its content is not looked at.
+pub fn keep_document(app: lib::App, upload: Upload) -> Result<String, String> {
+    let parts = split(to_lower(upload.name), ".");
+    let end = parts[len(parts) - 1];
+    if len(parts) < 2 || !web::among(documents(), end) {
+        let list = join(documents(), ", ");
+        return Err(say(app, "ce type de fichier n'est pas accepté ({list})", "this kind of file is not accepted ({list})"));
+    }
+    let folder = path_join(app.data, "documents");
+    create_dir(app.data)?;
+    create_dir(folder)?;
+    let name = substr(secret_token()?, 0, 32) + "." + end;
+    copy_file(upload.path, path_join(folder, name))?;
+    return Ok(PRIVATE + name);
+}
+
+/// Deletes a document that no record holds any more.
+pub fn forget_document(db: models::Database, address: String) -> Result<Unit, String> {
+    for m in db.models {
+        for f in m.fields {
+            if f.kind == models::Kind::File {
+                if is_some(db.query(m.name).equals(f.name, Json::Text(address)).first()?) {
+                    return Ok();
+                }
+            }
+        }
+    }
+    match document_of(db.folder, address) {
+        Some(path) => { return remove_file(path); }
+        None => { return Ok(); }
+    }
+}
+
+/// Copies every document in a new folder; gives how many there are.
+pub fn copy_documents(data: String, to: String) -> Result<Int, String> {
+    let from = path_join(data, "documents");
+    if !is_dir(from) {
+        return Ok(0);
+    }
+    let names = list_dir(from)?;
+    if len(names) > 0 {
+        create_dir(to)?;
+    }
+    for name in names {
+        copy_file(path_join(from, name), path_join(to, name))?;
+    }
+    return Ok(len(names));
 }
 
 /// Deletes the file of an image that no record shows any more.

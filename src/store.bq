@@ -12,6 +12,31 @@ pub fn quoted(name: String) -> String {
     return "\"" + replace(name, "\"", "\"\"") + "\"";
 }
 
+/// SQL that gives a text without accents and capitals, to order it. SQLite only knows the
+/// capitals of English, so each accented letter is replaced.
+pub fn plain(column: String) -> String {
+    let groups = [
+        ("a", "àâäáãåÀÂÄÁÃÅ"),
+        ("c", "çÇ"),
+        ("e", "éèêëÉÈÊË"),
+        ("i", "îïíìÎÏÍÌ"),
+        ("n", "ñÑ"),
+        ("o", "ôöóòõÔÖÓÒÕ"),
+        ("u", "ûüùúÛÜÙÚ"),
+        ("y", "ÿýŸÝ"),
+        ("oe", "œŒ"),
+        ("ae", "æÆ"),
+    ];
+    var sql = column;
+    for group in groups {
+        let (letter, accented) = group;
+        for one in chars(accented) {
+            sql = "replace({sql}, '{one}', '{letter}')";
+        }
+    }
+    return "lower({sql})";
+}
+
 /// The type of a column.
 fn type_of(kind: models::Kind) -> String {
     return match kind {

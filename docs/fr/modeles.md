@@ -27,6 +27,7 @@ Le nom d'un modèle n'a que `a-z`, `0-9` et `_`.
 | `yes_no`, `date` | oui ou non ; un jour écrit `2027-01-31` |
 | `choice("etat", ["reçue", "livrée"])` | un texte parmi plusieurs |
 | `image("photo")` | une [image](images.md) |
+| `file("cv")` | un [document](fichiers.md) privé |
 | `link("categorie", "categories")` | un élément d'un autre modèle |
 
 `.optional()` permet un champ vide, `.unique()` refuse deux fois la même valeur,
@@ -68,6 +69,8 @@ let combien = db.query("articles").holds("nom", "mangue").count()?;
 | `holds("nom", "man")` | un texte qui contient celui-ci, majuscules ou non |
 | `search("man")` | la même chose dans tous les champs |
 | `sort`, `sort_down`, `limit`, `skip` | l'ordre, et combien |
+
+Dans un tri, « é » compte comme « e » et les majuscules ne comptent pas.
 
 On finit par `all()`, `first()`, `count()` ou `sum("prix")`.
 

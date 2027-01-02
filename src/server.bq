@@ -2,6 +2,7 @@
 
 import accounts;
 import admin;
+import api;
 import lib;
 import media;
 import web;
@@ -103,6 +104,9 @@ fn find_answer(request: lib::Request) -> Result<lib::Response, String> {
             }
             None => {}
         }
+    }
+    if method == "GET" && starts_with(request.path, "/api/") && len(app.open_models) > 0 {
+        return api::answer(request);
     }
     if method == "GET" {
         match static_file(request) {
@@ -322,11 +326,19 @@ fn copy(app: lib::App, path: String) -> Result<Unit, String> {
     if media::copy_all(app.data, images)? > 0 {
         print(say(app, "Les images sont copiées dans « {images} ».", "The images are copied in \"{images}\"."));
     }
+    let documents = path + ".documents";
+    if media::copy_documents(app.data, documents)? > 0 {
+        print(say(app, "Les documents sont copiés dans « {documents} ».", "The documents are copied in \"{documents}\"."));
+    }
     return Ok();
 }
 
 pub fn start(declared: lib::App, port: Int) {
     var app = declared;
+    match api::problem(declared) {
+        Some(why) => { stop(why); }
+        None => {}
+    }
     // once for the whole site, and a problem is said before anybody comes
     match declared.database().connection() {
         Ok(db) => { app.open = Some(db); }

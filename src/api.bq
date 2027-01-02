@@ -1,0 +1,86 @@
+//! What other programs can read: only the models and the fields that the application names.
+
+import lib;
+import models;
+import web;
+
+const PER_PAGE: Int = 50;
+
+fn reply(status: Int, value: Json) -> lib::Response {
+    return unwrap(lib::json(value)).with_status(status).with_header("Cache-Control", "no-store");
+}
+
+fn missing() -> lib::Response {
+    return reply(404, Json::Object({ "error": Json::Text("not found") }));
+}
+
+/// Is every name of a model or of a field known? A mistake is said when the site starts.
+pub fn problem(app: lib::App) -> Option<String> {
+    for open in app.open_models {
+        let (name, fields) = open;
+        match app.database().model(name) {
+            Ok(model) => {
+                for field in fields {
+                    let known = filter(model.fields, |f| f.name == field);
+                    if len(known) == 0 {
+                        return Some("api: `{name}` has no field `{field}`");
+                    }
+                    if known[0].kind == models::Kind::File {
+                        return Some("api: `{field}` is a document, which the api does not give");
+                    }
+                }
+            }
+            Err(why) => { return Some("api: " + why); }
+        }
+    }
+    return None;
+}
+
+fn seen(record: models::Record, fields: List<String>) -> Json {
+    var all: Map<String, Json> = { "id": Json::Int(record.id) };
+    for f in fields {
+        all[f] = record.values[f];
+    }
+    return Json::Object(all);
+}
+
+/// The answer to a `GET` under `/api/`.
+pub fn answer(request: lib::Request) -> Result<lib::Response, String> {
+    let parts = split(request.path, "/");
+    if len(parts) < 3 || len(parts) > 4 {
+        return Ok(missing());
+    }
+    for open in request.app.open_models {
+        let (name, fields) = open;
+        if name != parts[2] {
+            continue;
+        }
+        match problem(request.app) {
+            Some(why) => { return Err(why); }
+            None => {}
+        }
+        if len(parts) == 4 {
+            return match request.db().find(name, unwrap_or(parse_int(parts[3]), 0))? {
+                Some(record) => Ok(reply(200, seen(record, fields))),
+                None => Ok(missing()),
+            };
+        }
+        var found = request.db().query(name);
+        let words = trim(web::value(request.query, "q"));
+        // only in what is open: a search must not tell what is hidden
+        if words != "" {
+            found = found.search_in(fields, words);
+        }
+        let total = found.count()?;
+        let pages = max(1, (total + PER_PAGE - 1) / PER_PAGE);
+        let number = min(max(unwrap_or(parse_int(web::value(request.query, "page")), 1), 1), pages);
+        let records = found.skip((number - 1) * PER_PAGE).limit(PER_PAGE).all()?;
+        return Ok(reply(200, Json::Object({
+            "total": Json::Int(total),
+            "page": Json::Int(number),
+            "pages": Json::Int(pages),
+            "items": Json::List(map(records, |r| seen(r, fields))),
+        })));
+    }
+    return Ok(missing());
+}

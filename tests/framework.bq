@@ -648,3 +648,70 @@ fn test_https_cookie() {
     let answer = unwrap(unwrap(sent.log_in("amani", "a long password", then)));
     assert(contains(answer.headers["Set-Cookie"], "; Secure"));
 }
+
+fn panel_of(name: String) -> kinshasa::App {
+    return app(name)
+    .model(models::model("offers", "Offres", [
+        models::text("name"),
+        models::number("price"),
+        models::text("secret").optional(),
+        models::file("paper").optional(),
+    ]))
+    .admin();
+}
+
+fn test_accents_in_order() -> Result<Unit, String> {
+    let db = panel_of("accents").database();
+    for name in ["zebu", "Éric", "eau", "Abel", "étage"] {
+        db.add("offers", { "name": Json::Text(name), "price": Json::Int(1) })?;
+    }
+    let names = map(db.query("offers").sort("name").all()?, |r| r.text("name"));
+    assert(join(names, " ") == "Abel eau Éric étage zebu");
+    return Ok();
+}
+
+fn test_the_api_shows_only_what_is_open() -> Result<Unit, String> {
+    let closed = panel_of("closed");
+    assert(get(closed, "/api/offers").status == 404);
+    let open = panel_of("open").api("offers", ["name", "price"]);
+    open.database().add("offers", { "name": Json::Text("Mangue"), "price": Json::Int(5), "secret": Json::Text("hidden-word") })?;
+    let all = get(open, "/api/offers");
+    assert(all.status == 200 && contains(all.body, "Mangue") && !contains(all.body, "hidden-word"));
+    assert(contains(get(open, "/api/offers?q=mang").body, "Mangue"));
+    assert(!contains(get(open, "/api/offers?q=hidden").body, "Mangue"));
+    assert(contains(get(open, "/api/offers/1").body, "Mangue"));
+    assert(get(open, "/api/offers/2").status == 404);
+    assert(get(open, "/api/articles").status == 404);
+    return Ok();
+}
+
+fn test_export_and_documents() -> Result<Unit, String> {
+    let app_ = panel_of("export");
+    assert(is_ok(kinshasa::create_user(app_, "amani", "a long password", true)));
+    let sent = kinshasa::form(app_, "/admin/login", { "name": "amani", "password": "a long password" });
+    let entered = app_.answer(sent);
+    let cookie = split(entered.headers["Set-Cookie"], ";")[0];
+    let db = app_.database();
+    write_file("tests/tmp/cv.pdf", "%PDF-1.4 essai")?;
+    let upload = kinshasa::request(app_, "POST", "/x").with_file("paper", "tests/tmp/cv.pdf");
+    let address = unwrap(upload.file("paper")?);
+    db.add("offers", { "name": Json::Text("=1+1"), "price": Json::Int(-3), "paper": Json::Text(address) })?;
+    var asked = kinshasa::request(app_, "GET", "/admin/data/offers/export");
+    asked.headers["cookie"] = cookie;
+    let csv = app_.answer(asked);
+    assert(csv.status == 200 && contains(csv.body, "\"'=1+1\"") && contains(csv.body, "\"-3\""));
+    var paper = kinshasa::request(app_, "GET", "/admin/data/offers/1/file/paper");
+    paper.headers["cookie"] = cookie;
+    let file = app_.answer(paper);
+    assert(file.status == 200 && contains(file.headers["Content-Disposition"], "offers-1-paper.pdf"));
+    // nobody else: not without entering, and not from its address
+    assert(get(app_, "/admin/data/offers/1/file/paper").status == 303);
+    assert(get(app_, "/admin/data/offers/export").status == 303);
+    assert(get(app_, address).status == 404);
+    // a page is not a document
+    write_file("tests/tmp/bad.html", "<script></script>")?;
+    assert(is_err(kinshasa::request(app_, "POST", "/x").with_file("paper", "tests/tmp/bad.html").file("paper")));
+    db.remove("offers", 1)?;
+    db.forget_file(address)?;
+    return Ok();
+}

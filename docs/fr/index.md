@@ -16,4 +16,4 @@ votre site garde, écrivez vos pages : Kinshasa s'occupe du reste.
 - **Un seul programme à mettre en ligne**, avec vos pages à côté.
 - **En français**, et en anglais si vous préférez.
 
-Cette documentation décrit la version 0.5.0, qui demande BRIQUE 0.22.0 ou plus récent.
+Cette documentation décrit la version 0.6.0, qui demande BRIQUE 0.22.0 ou plus récent.
