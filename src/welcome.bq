@@ -4,9 +4,10 @@ import lib;
 import web;
 
 /// The same as in `brique.toml`.
-pub const VERSION: String = "0.4.0";
+pub const VERSION: String = "0.4.1";
 
 const SITE: String = "https://github.com/Mudiambat13/kinshasa";
+const DOCS: String = "https://mudiambat13.github.io/kinshasa/";
 
 fn say(app: lib::App, french: String, english: String) -> String {
     if app.english {
@@ -51,8 +52,10 @@ pub fn page(app: lib::App) -> lib::Response {
         "You see this page because no route is written yet. Add one in <code>src/main.bq</code> and it gives up its place.",
     );
     let notes = say(app, "Notes de version", "Release notes");
+    // the documentation in the language of the site
+    let docs = say(app, DOCS, DOCS + "en/");
     let guide = card(
-        SITE + "#readme",
+        docs,
         "Guide",
         say(app, "Routes, modèles, gabarits et sécurité", "Routes, models, templates and safety"),
     );
@@ -63,7 +66,7 @@ pub fn page(app: lib::App) -> lib::Response {
             say(app, "Gérer les données de votre site", "Manage the data of your site"),
         ),
         false => card(
-            SITE + "#le-panneau-dadministration",
+            docs + "administration/",
             say(app, "Administration", "Administration"),
             say(app, "L'ajouter avec <code>.admin()</code>", "Add it with <code>.admin()</code>"),
         ),

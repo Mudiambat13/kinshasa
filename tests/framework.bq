@@ -629,6 +629,9 @@ fn test_the_first_page() -> Result<Unit, String> {
     assert(!contains(first.body, "href=\"/admin\""));
     assert(contains(get(new.in_english(), "/").body, "Your site works"));
     assert(contains(get(new.admin(), "/").body, "href=\"/admin\""));
+    // the documentation, in the language of the site
+    assert(contains(first.body, "href=\"https://mudiambat13.github.io/kinshasa/\""));
+    assert(contains(get(new.in_english(), "/").body, "github.io/kinshasa/en/administration/"));
     // nothing else than "/", and only without any route
     assert(get(new, "/autre").status == 404);
     assert(get(new.get("/bonjour/<name>", hello), "/").status == 404);
