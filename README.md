@@ -3,7 +3,7 @@
 **Le framework web de [BRIQUE](https://github.com/Mudiambat13/brique).** Décrivez ce que
 votre site garde, écrivez vos pages : Kinshasa s'occupe du reste.
 
-[English](#in-english)
+**[Documentation](https://mudiambat13.github.io/kinshasa/)** · [English](#in-english)
 
 ## Points forts
 
@@ -315,6 +315,8 @@ Fait pour vous :
 - **Light photos**, with a small copy for lists, and without the hidden place.
 - **Solid**: a page in error does not stop the site.
 - **Easy to put online**: one program, with your pages beside it.
+
+[Documentation in English](https://mudiambat13.github.io/kinshasa/en/)
 
 The names in the code are in English; write `.in_english()` to have the panel and the
 messages in English too. It needs BRIQUE 0.20.0 or later. The guide above is in French, but

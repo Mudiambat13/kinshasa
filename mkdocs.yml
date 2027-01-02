@@ -1,0 +1,64 @@
+site_name: Kinshasa
+site_description: Le framework web de BRIQUE
+site_url: https://mudiambat13.github.io/kinshasa/
+repo_url: https://github.com/Mudiambat13/kinshasa
+repo_name: Mudiambat13/kinshasa
+edit_uri: ""
+docs_dir: docs/fr
+site_dir: site
+strict: true
+
+theme:
+  name: material
+  language: fr
+  font: false
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle: { icon: material/weather-night, name: Sombre }
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle: { icon: material/weather-sunny, name: Clair }
+  features:
+    - navigation.sections
+    - navigation.footer
+    - content.code.copy
+    - search.highlight
+
+extra_css: [style.css]
+
+extra:
+  generator: false
+  alternate:
+    - { name: Français, link: /kinshasa/, lang: fr }
+    - { name: English, link: /kinshasa/en/, lang: en }
+
+plugins:
+  - search: { lang: fr }
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc: { permalink: true }
+  - pymdownx.highlight
+  - pymdownx.superfences
+
+nav:
+  - Accueil: index.md
+  - Démarrage: demarrage.md
+  - Guide:
+      - Routes et réponses: routes.md
+      - Gabarits: gabarits.md
+      - Modèles et données: modeles.md
+      - Administration et comptes: administration.md
+      - Images: images.md
+  - En production:
+      - Sécurité: securite.md
+      - Mise en ligne: mise-en-ligne.md
+      - Tester: tests.md
+  - Référence: reference.md

@@ -1,0 +1,37 @@
+INHERIT: mkdocs.yml
+site_description: The web framework of BRIQUE
+site_url: https://mudiambat13.github.io/kinshasa/en/
+docs_dir: docs/en
+site_dir: site/en
+
+theme:
+  language: en
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle: { icon: material/weather-night, name: Dark }
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle: { icon: material/weather-sunny, name: Light }
+
+plugins:
+  - search: { lang: en }
+
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - Guide:
+      - Routes and responses: routes.md
+      - Templates: templates.md
+      - Models and data: models.md
+      - Administration and accounts: administration.md
+      - Images: images.md
+  - In production:
+      - Security: security.md
+      - Going online: deployment.md
+      - Testing: testing.md
+  - Reference: reference.md
