@@ -10,6 +10,8 @@ strict: true
 
 theme:
   name: material
+  logo: logo.svg
+  favicon: logo.svg
   language: fr
   font: false
   palette:

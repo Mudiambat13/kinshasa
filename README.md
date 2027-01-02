@@ -1,3 +1,5 @@
+<img src="docs/fr/logo.svg" alt="Logo Kinshasa" width="96">
+
 # Kinshasa
 
 **Le framework web de [BRIQUE](https://github.com/Mudiambat13/brique).** Décrivez ce que
