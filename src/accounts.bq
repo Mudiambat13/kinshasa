@@ -273,9 +273,11 @@ pub fn verify(request: lib::Request, name: String, password: String) -> Result<O
 }
 
 fn cookie(request: lib::Request, token: String, seconds: Int) -> String {
-    let secure = match web::value(request.headers, "x-forwarded-proto") {
-        "https" => "; Secure",
-        _ => "",
+    // a browser sends such a cookie with `https` only
+    let encrypted = is_some(request.app.secure) || web::value(request.headers, "x-forwarded-proto") == "https";
+    let secure = match encrypted {
+        true => "; Secure",
+        false => "",
     };
     return "{COOKIE}={token}; Path=/; Max-Age={seconds}; HttpOnly; SameSite=Lax{secure}";
 }

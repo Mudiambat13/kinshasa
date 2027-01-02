@@ -76,6 +76,8 @@ pub struct App {
     /// Requests that one visitor can send in a minute; 0 for no limit.
     limit: Int,
     proxied: Bool,
+    /// The files of the certificate and of its key, for `https` without a server in front.
+    secure: Option<(String, String)>,
     /// What the pages may load: a `Content-Security-Policy`.
     policy: String,
     /// The database, once the server runs.
@@ -100,6 +102,7 @@ impl App {
             image_size: 1600,
             limit: 600,
             proxied: false,
+            secure: None,
             policy: POLICY,
             open: None,
         };
@@ -209,6 +212,15 @@ impl App {
     pub fn behind_proxy(self) -> App {
         var app = self;
         app.proxied = true;
+        return app;
+    }
+
+    /// Serves `https` itself, without a server in front: the files of the certificate and
+    /// of its private key, in PEM. They are read when the site starts: start it again
+    /// after a renewal.
+    pub fn https(self, certificate: String, key: String) -> App {
+        var app = self;
+        app.secure = Some((certificate, key));
         return app;
     }
 

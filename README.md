@@ -62,7 +62,7 @@ kinshasa::App::new("Mon site").get("/", accueil).start(8000);
 brique run --allow-fs --allow-net    # puis ouvrez http://127.0.0.1:8000
 ```
 
-Il faut BRIQUE 0.20.0 ou plus récent.
+Il faut BRIQUE 0.22.0 ou plus récent.
 
 ## Le panneau d'administration
 
@@ -284,8 +284,9 @@ Fait pour vous :
 
 - **Protégez ce que vous écrivez sans gabarit.** `{{ nom }}` dans un gabarit est sûr, mais
   pas `kinshasa::html("<p>{nom}</p>")` : écrivez `kinshasa::escape(nom)`.
-- **Sur Internet, mettez devant un serveur `https`**, comme Caddy ou nginx : sans lui, les
-  mots de passe voyagent en clair. Ajoutez alors `.behind_proxy()`. Ce serveur doit donner
+- **Sur Internet, servez le site en `https`** : sans lui, les mots de passe voyagent en
+  clair. Soit avec `.https("certificat.pem", "cle.pem")`, soit avec un serveur devant,
+  comme Caddy ou nginx ; ajoutez alors `.behind_proxy()`. Ce serveur doit donner
   `Host`, `X-Forwarded-For` et `X-Forwarded-Proto`, et limiter lui-même les demandes.
 - **Ne donnez à personne le dossier `data`**, ni ses [copies](#les-copies).
 
@@ -321,7 +322,7 @@ Fait pour vous :
 [Documentation in English](https://mudiambat13.github.io/kinshasa/en/)
 
 The names in the code are in English; write `.in_english()` to have the panel and the
-messages in English too. It needs BRIQUE 0.20.0 or later. The guide above is in French, but
+messages in English too. It needs BRIQUE 0.22.0 or later. The guide above is in French, but
 its examples can be read without it.
 
 MIT license.

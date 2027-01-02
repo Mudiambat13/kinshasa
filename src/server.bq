@@ -361,9 +361,35 @@ pub fn start(declared: lib::App, port: Int) {
             ));
         }
     }
-    match tcp_listen(host, at) {
+    match door(app, host, at) {
         Ok(listener) => { listen(app, listener, host); }
         Err(why) => { stop(why); }
+    }
+}
+
+/// Where the visitors arrive: with `https` if the application has a certificate.
+fn door(app: lib::App, host: String, port: Int) -> Result<Listener, String> {
+    match app.secure {
+        Some((certificate, key)) => {
+            if app.proxied {
+                return Err(say(
+                    app,
+                    "Choisissez `.https(..)` ou `.behind_proxy()`, pas les deux.",
+                    "Choose `.https(..)` or `.behind_proxy()`, not both.",
+                ));
+            }
+            return tls_listen(host, port, pem(app, certificate)?, pem(app, key)?);
+        }
+        None => { return tcp_listen(host, port); }
+    }
+}
+
+fn pem(app: lib::App, path: String) -> Result<String, String> {
+    match read_file(path) {
+        Ok(text) => { return Ok(text); }
+        Err(why) => {
+            return Err(say(app, "Impossible de lire « {path} » : {why}", "Cannot read \"{path}\": {why}"));
+        }
     }
 }
 
@@ -384,7 +410,11 @@ fn listen(app: lib::App, listener: Listener, host: String) {
             Err(why) => { stop(why); }
         }
     }
-    print("{app.name} : http://{host}:{local_port(listener)}");
+    let scheme = match is_some(app.secure) {
+        true => "https",
+        false => "http",
+    };
+    print("{app.name} : {scheme}://{host}:{local_port(listener)}");
     // requests of each network since the start of this minute
     var counts: Map<String, Int> = {};
     var minute = clock() / 60_000;

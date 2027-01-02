@@ -639,3 +639,12 @@ fn test_the_first_page() -> Result<Unit, String> {
     assert(contains(read_file("brique.toml")?, "version = \"{welcome::VERSION}\""));
     return Ok();
 }
+
+fn test_https_cookie() {
+    let secured = app("https").https("certificate.pem", "key.pem");
+    assert(is_ok(kinshasa::create_user(secured, "amani", "a long password", false)));
+    let sent = kinshasa::form(secured, "/", {});
+    let then = unwrap(kinshasa::redirect("/"));
+    let answer = unwrap(unwrap(sent.log_in("amani", "a long password", then)));
+    assert(contains(answer.headers["Set-Cookie"], "; Secure"));
+}

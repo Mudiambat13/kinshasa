@@ -15,6 +15,7 @@
 | `uploads(mo)` | taille d'un formulaire avec fichiers, de 1 à 100 Mo |
 | `images_up_to(points)` | côté des images gardées, de 100 à 8000 (1600) |
 | `limit(n)` | demandes par minute et par visiteur (600 ; 0 : sans limite) |
+| `https(certificat, cle)` | `https` sans serveur devant |
 | `behind_proxy()` | un serveur est placé devant |
 | `policy(regle)` | la règle `Content-Security-Policy` |
 | `database()`, `answer(demande)` | les données ; répondre sans réseau |

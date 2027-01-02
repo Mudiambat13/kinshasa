@@ -14,7 +14,7 @@
 ## Left to you
 
 - Write `kinshasa::escape(..)` when you build HTML without a template.
-- Put an `https` server in front of the site: see [Going online](deployment.md).
+- Serve the site in `https`, with `.https(..)` or a server in front: see [Going online](deployment.md).
 - Give nobody the `data` folder or its copies.
 - Never leave `.debug()` on a public site.
 

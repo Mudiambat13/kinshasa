@@ -16,5 +16,5 @@ your site keeps, write your pages, and Kinshasa does the rest.
 - **One program to put online**, with your pages beside it.
 - **French or English.**
 
-This documentation describes version 0.4.1, which needs BRIQUE 0.20.0 or later. The names in
+This documentation describes version 0.5.0, which needs BRIQUE 0.22.0 or later. The names in
 the code are in English; add `.in_english()` to have the panel and messages in English.

@@ -25,6 +25,27 @@ Then add `.behind_proxy()` to the application. The server in front must pass `Ho
 `X-Forwarded-For` and `X-Forwarded-Proto`, and limit requests itself. Never use
 `.behind_proxy()` without such a server.
 
+## Without a server in front
+
+Kinshasa can also serve `https` itself, with a certificate and its private key in PEM:
+
+```rust
+kinshasa::App::new("My site").https("certificate.pem", "key.pem").start(8000);
+```
+
+```sh
+./build/my-site 0.0.0.0:443
+```
+
+- Both files are read when the site starts: **start the site again after each renewal** of
+  the certificate.
+- Addresses in `http://` are not redirected: only `https://` answers.
+- Opening port 443 may need particular rights on the server.
+- Keep the private key out of the published folders, such as `static`.
+
+This mode is new. For a site open to many people, Caddy or nginx remains the better tried
+choice.
+
 ## Copies
 
 ```sh

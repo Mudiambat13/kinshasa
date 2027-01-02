@@ -14,7 +14,7 @@
 ## À faire par vous
 
 - Écrire `kinshasa::escape(..)` quand vous composez du HTML sans gabarit.
-- Mettre un serveur `https` devant le site : voir [Mise en ligne](mise-en-ligne.md).
+- Servir le site en `https`, avec `.https(..)` ou un serveur devant : voir [Mise en ligne](mise-en-ligne.md).
 - Ne donner à personne le dossier `data` ni ses copies.
 - Ne jamais laisser `.debug()` sur un site public.
 
