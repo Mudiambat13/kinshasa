@@ -10,6 +10,7 @@
 - Le navigateur n'exécute aucun script écrit dans une page : mettez les vôtres dans un
   fichier de `static`, ou changez la règle avec `.policy("..")`.
 - Le panneau tient un journal.
+- Double authentification, au choix de chaque personne : voir [Administration](administration.md#double-authentification).
 
 ## À faire par vous
 
@@ -20,6 +21,5 @@
 
 ## Limites connues
 
-- Pas encore de double authentification.
 - Le journal note les actions du panneau, pas celles de vos pages.
 - La sécurité de ce framework n'a pas encore été relue par une autre personne.

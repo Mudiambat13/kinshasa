@@ -2,7 +2,7 @@
 
 ## Install
 
-Install [BRIQUE](https://github.com/Mudiambat13/brique#readme) 0.22.0 or later, then:
+Install [BRIQUE](https://github.com/Mudiambat13/brique#readme) 0.25.0 or later, then:
 
 ```sh
 stone new my-site

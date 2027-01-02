@@ -55,3 +55,15 @@ kinshasa::App::new("My site")
 `request.log_out(response)` logs the person out.
 
 The panel also keeps [documents](files.md) and exports each list to [CSV](files.md#export-for-excel).
+
+## Two-factor authentication
+
+Each person who uses the panel can turn it on: open your name at the top, then
+**Two-factor authentication**. It needs an application such as Google Authenticator or
+Aegis; there is no QR code yet, the key is copied (or opened from the phone).
+
+- A code serves once, and wrong codes count in the limit of tries.
+- The clocks of the server and of the phone must be right.
+- **Lost phone**: on the server, `brique run --allow-fs --allow-net -- no-2fa NAME`.
+- In your own login pages, add a `code` field to the form.
+- The keys are in `data/site.db`: protect that folder and its copies.

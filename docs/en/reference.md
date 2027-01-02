@@ -43,3 +43,4 @@
 | `8000` or `0.0.0.0:8000` | chooses the port or address |
 | `admin` | creates an administrator |
 | `copy FILE` | copies the data |
+| `no-2fa NAME` | turns off the two factors of an account |

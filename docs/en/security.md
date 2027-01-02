@@ -10,6 +10,7 @@
 - The browser runs no script written inside a page: put yours in a file of `static`, or
   change the rule with `.policy("..")`.
 - The panel keeps a journal.
+- Two-factor authentication, turned on by each person: see [Administration](administration.md#two-factor-authentication).
 
 ## Left to you
 
@@ -20,6 +21,5 @@
 
 ## Known limits
 
-- No two-factor authentication yet.
 - The journal records the actions of the panel, not those of your pages.
 - Nobody else has reviewed the security of this framework yet.

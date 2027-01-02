@@ -19,6 +19,9 @@ const TRIES: Int = 8;
 const TRIES_OF_NETWORK: Int = 40;
 const TRIES_OF_ALL: Int = 200;
 const PAUSE: Int = 60 * 1000;
+/// How long a code of an authentication application lasts, in milliseconds.
+const STEP: Int = 30 * 1000;
+const LETTERS: String = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
 pub struct User {
     name: String,
@@ -49,14 +52,20 @@ struct Account {
     user: User,
     /// What `password_hash` gave.
     password: String,
+    /// The key of the authentication application; `""` without two factors.
+    totp: String,
 }
 
 /// The accounts for which this condition is true.
 fn read(db: models::Database, condition: String, values: List<Json>) -> Result<List<Account>, String> {
     var all: List<Account> = [];
-    let sql = "SELECT name, admin, password, rights FROM _accounts WHERE {condition} ORDER BY id";
+    let sql = "SELECT name, admin, password, rights, totp FROM _accounts WHERE {condition} ORDER BY id";
     for row in sqlite_query(db.connection()?, sql, values)? {
-        push(all, Account { user: user_from(row)?, password: json_string(row["password"], "")? });
+        push(all, Account {
+            user: user_from(row)?,
+            password: json_string(row["password"], "")?,
+            totp: json_string(row["totp"], "")?,
+        });
     }
     return Ok(all);
 }
@@ -248,7 +257,84 @@ fn forget_tries(request: lib::Request, name: String) -> Result<Unit, String> {
     return Ok();
 }
 
-/// Is it the password of this person?
+/// A new key for an authentication application: 32 letters, each one drawn at random.
+pub fn new_key() -> Result<String, String> {
+    let random = secret_token()?;
+    let digits = "0123456789abcdef";
+    var key = "";
+    for i in 0..32 {
+        var byte = 0;
+        for one in chars(substr(random, i * 2, 2)) {
+            for value in 0..16 {
+                if substr(digits, value, 1) == to_string(one) {
+                    byte = byte * 16 + value;
+                }
+            }
+        }
+        // 256 values on 32 letters: each one as often as another
+        key += substr(LETTERS, byte % 32, 1);
+    }
+    return Ok(key);
+}
+
+/// The period of a code, if it is the one of now; the clock of a phone can be a little
+/// early or late.
+fn step_of(key: String, code: String) -> Result<Option<Int>, String> {
+    let written = replace(code, " ", "");
+    let time = now();
+    for shift in [0, -1, 1] {
+        let at = time + shift * STEP;
+        if totp_code(key, at)? == written {
+            return Ok(Some(at / STEP));
+        }
+    }
+    return Ok(None);
+}
+
+/// Is it a code of this account, not used yet? A code that was seen over a shoulder does
+/// not serve twice.
+fn take_code(app: lib::App, name: String, key: String, code: String) -> Result<Bool, String> {
+    match step_of(key, code)? {
+        Some(step) => {
+            let sql = "UPDATE _accounts SET totp_step = ? WHERE name = ? AND totp_step < ?";
+            let db = app.database().connection()?;
+            return Ok(sqlite_run(db, sql, [Json::Int(step), Json::Text(name), Json::Int(step)])? > 0);
+        }
+        None => { return Ok(false); }
+    }
+}
+
+/// Does this account ask for a code?
+pub fn two_factors(app: lib::App, name: String) -> Result<Bool, String> {
+    for account in read(app.database(), "name = ?", [Json::Text(name)])? {
+        return Ok(account.totp != "");
+    }
+    return Ok(false);
+}
+
+/// Asks for codes from now on, if `code` shows that the application has the key. Every
+/// session of this person ends.
+pub fn enable_two_factors(app: lib::App, name: String, key: String, code: String) -> Result<Unit, String> {
+    let found = step_of(key, code)?;
+    if is_none(found) {
+        return Err(say(app, "ce code ne convient pas : vérifiez l'heure du téléphone", "this code is wrong: check the clock of the phone"));
+    }
+    let step = unwrap(found);
+    return app.database().transaction(|db| {
+        let sql = "UPDATE _accounts SET totp = ?, totp_step = ? WHERE name = ?";
+        known(app, sqlite_run(db.connection()?, sql, [Json::Text(key), Json::Int(step), Json::Text(name)])?)?;
+        return end_sessions(db, name);
+    });
+}
+
+/// Only the password is asked again: for a lost telephone too.
+pub fn disable_two_factors(app: lib::App, name: String) -> Result<Unit, String> {
+    let sql = "UPDATE _accounts SET totp = '', totp_step = 0 WHERE lower(name) = lower(?)";
+    return known(app, sqlite_run(app.database().connection()?, sql, [Json::Text(name)])?);
+}
+
+/// Is it the password of this person? With two factors, the field `code` of the form must
+/// hold the code too.
 pub fn verify(request: lib::Request, name: String, password: String) -> Result<Option<User>, String> {
     let app = request.app;
     // counted before the wait: many tries at the same time are many tries
@@ -265,6 +351,11 @@ pub fn verify(request: lib::Request, name: String, password: String) -> Result<O
     }
     let account = found[0];
     if !await password_check(password, account.password)? {
+        journal::write(request, name, "refused", "")?;
+        return Ok(None);
+    }
+    // wrong codes are tries as wrong passwords are: they are only forgotten after both
+    if account.totp != "" && !take_code(app, account.user.name, account.totp, request.field("code"))? {
         journal::write(request, name, "refused", "")?;
         return Ok(None);
     }

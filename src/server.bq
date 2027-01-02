@@ -355,6 +355,13 @@ pub fn start(declared: lib::App, port: Int) {
             }
             return;
         }
+        if word == "no-2fa" && len(args()) == 2 {
+            match accounts::disable_two_factors(app, args()[1]) {
+                Ok(_) => { print(say(app, "« {args()[1]} » entre avec son seul mot de passe.", "\"{args()[1]}\" enters with the password alone.")); }
+                Err(why) => { stop(why); }
+            }
+            return;
+        }
         if word == "copy" && len(args()) == 2 {
             match copy(app, args()[1]) {
                 Ok(_) => {}
@@ -368,8 +375,8 @@ pub fn start(declared: lib::App, port: Int) {
         if at < 0 || at > 65535 {
             stop(say(
                 app,
-                "Écrivez `admin`, `copy FICHIER`, un port comme 8000, ou une adresse comme 0.0.0.0:8000.",
-                "Write `admin`, `copy FILE`, a port such as 8000, or an address such as 0.0.0.0:8000.",
+                "Écrivez `admin`, `copy FICHIER`, `no-2fa NOM`, un port comme 8000, ou une adresse comme 0.0.0.0:8000.",
+                "Write `admin`, `copy FILE`, `no-2fa NAME`, a port such as 8000, or an address such as 0.0.0.0:8000.",
             ));
         }
     }

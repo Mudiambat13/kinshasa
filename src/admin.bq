@@ -175,6 +175,9 @@ fn inside(request: lib::Request, user: accounts::User, sent: Bool) -> Result<lib
     if len(rest) == 1 && rest[0] == "logout" && sent {
         return request.log_out(go("/admin/login")?);
     }
+    if len(rest) == 1 && rest[0] == "two-factors" {
+        return two_factors(request, user, sent);
+    }
     if len(rest) == 1 && rest[0] == "password" {
         return own_password(request, user, sent);
     }
@@ -254,8 +257,8 @@ fn login(request: lib::Request, sent: Bool) -> Result<lib::Response, String> {
             None => {
                 message = say(
                     app,
-                    "Le nom ou le mot de passe ne convient pas. Après plusieurs essais, attendez une minute.",
-                    "The name or the password is wrong. After several tries, wait for a minute.",
+                    "Le nom, le mot de passe ou le code ne convient pas. Après plusieurs essais, attendez une minute.",
+                    "The name, the password or the code is wrong. After several tries, wait for a minute.",
                 );
             }
         }
@@ -272,6 +275,7 @@ fn login(request: lib::Request, sent: Bool) -> Result<lib::Response, String> {
     <form class="card" method="post" action="/admin/login">
     <label>{say(app, "Nom", "Name")}<input name="name" autocomplete="username" value="{web::escape(request.field("name"))}" required autofocus></label>
     <label>{say(app, "Mot de passe", "Password")}<input type="password" name="password" autocomplete="current-password" required></label>
+    <label>{say(app, "Code à 6 chiffres, si vous l'avez activé", "6-digit code, if you turned it on")}<input name="code" inputmode="numeric" autocomplete="one-time-code"></label>
     <button>{say(app, "Entrer", "Log in")}</button>
     </form>
     """;
@@ -802,9 +806,77 @@ fn own_password(request: lib::Request, user: accounts::User, sent: Bool) -> Resu
     <form class="card" method="post">
     <label>{say(app, "Mot de passe actuel", "Current password")}<input type="password" name="old" autocomplete="current-password" required></label>
     <label>{say(app, "Nouveau mot de passe", "New password")}<input type="password" name="password" minlength="{accounts::SHORTEST}" autocomplete="new-password" required></label>
+    {code_field(app, accounts::two_factors(app, user.name)?)}
     <button>{say(app, "Changer", "Change")}</button>
     </form>
+    <p><a href="/admin/two-factors">{say(app, "Double authentification", "Two-factor authentication")}</a></p>
     """;
+    return page(request, title, content);
+}
+
+fn code_field(app: lib::App, asked: Bool) -> String {
+    if !asked {
+        return "";
+    }
+    return "<label>{say(app, "Code à 6 chiffres", "6-digit code")}<input name=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" required></label>";
+}
+
+/// Everybody turns the codes on or off for their own account, with their password.
+fn two_factors(request: lib::Request, user: accounts::User, sent: Bool) -> Result<lib::Response, String> {
+    let app = request.app;
+    let on = accounts::two_factors(app, user.name)?;
+    var message = "";
+    // the key waits in the form until a code shows that the application has it
+    var key = web::value(request.form, "key");
+    if sent {
+        if is_none(accounts::verify(request, user.name, web::value(request.form, "password"))?) {
+            message = say(app, "Le mot de passe ou le code ne convient pas.", "The password or the code is wrong.");
+        } else if on {
+            accounts::disable_two_factors(app, user.name)?;
+            note_event(request, "two-factors-off", user.name)?;
+            return go("/admin/two-factors");
+        } else {
+            match accounts::enable_two_factors(app, user.name, key, request.field("new_code")) {
+                Ok(_) => {
+                    note_event(request, "two-factors-on", user.name)?;
+                    return go("/admin/login");
+                }
+                Err(why) => { message = why; }
+            }
+        }
+    }
+    let title = say(app, "Double authentification", "Two-factor authentication");
+    let password = "<label>{say(app, "Mot de passe actuel", "Current password")}<input type=\"password\" name=\"password\" autocomplete=\"current-password\" required></label>";
+    var content = """
+    <h1>{title}</h1>
+    {note(message)}
+    """;
+    if on {
+        content += """
+        <form class="card" method="post">
+        <p>{say(app, "Elle est activée : un code est demandé à chaque connexion.", "It is on: a code is asked at each login.")}</p>
+        {password}
+        {code_field(app, true)}
+        <button class="danger">{say(app, "Désactiver", "Turn off")}</button>
+        </form>
+        """;
+    } else {
+        if len(key) != 32 {
+            key = accounts::new_key()?;
+        }
+        let address = "otpauth://totp/{url_encode(app.name)}:{url_encode(user.name)}?secret={key}&issuer={url_encode(app.name)}";
+        content += """
+        <form class="card" method="post">
+        <p>{say(app, "1. Dans une application d'authentification (Google Authenticator, Aegis…), ajoutez un compte avec cette clé :", "1. In an authentication application (Google Authenticator, Aegis…), add an account with this key:")}</p>
+        <p><code>{web::escape(key)}</code></p>
+        <p><a href="{web::escape(address)}">{say(app, "Ou ouvrez l'application depuis ce téléphone", "Or open the application from this phone")}</a></p>
+        <input type="hidden" name="key" value="{web::escape(key)}">
+        <label>{say(app, "2. Écrivez le code qu'elle affiche", "2. Write the code that it shows")}<input name="new_code" inputmode="numeric" autocomplete="one-time-code" required></label>
+        {password}
+        <button>{say(app, "Activer", "Turn on")}</button>
+        </form>
+        """;
+    }
     return page(request, title, content);
 }
 

@@ -43,3 +43,4 @@
 | `8000` ou `0.0.0.0:8000` | choisit le port ou l'adresse |
 | `admin` | crée un administrateur |
 | `copy FICHIER` | copie les données |
+| `no-2fa NOM` | désactive la double authentification d'un compte |

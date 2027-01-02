@@ -54,3 +54,15 @@ kinshasa::App::new("Mon site")
 
 `kinshasa::create_user(app, nom, passe, false)` crée un compte depuis le code, et
 `request.log_out(reponse)` fait sortir la personne.
+
+## Double authentification
+
+Chaque personne qui utilise le panneau peut l'activer : ouvrez votre nom en haut, puis
+**Double authentification**. Il faut une application comme Google Authenticator ou Aegis ;
+il n'y a pas encore de code QR, la clé se recopie (ou s'ouvre depuis le téléphone).
+
+- Un code ne sert qu'une fois, et les codes faux comptent dans la limite des essais.
+- L'heure du serveur et celle du téléphone doivent être justes.
+- **Téléphone perdu** : sur le serveur, `brique run --allow-fs --allow-net -- no-2fa NOM`.
+- Dans vos propres pages de connexion, ajoutez un champ `code` au formulaire.
+- Les clés sont dans `data/site.db` : protégez ce dossier et ses copies.

@@ -4,7 +4,7 @@ import lib;
 import web;
 
 /// The same as in `brique.toml`.
-pub const VERSION: String = "0.6.0";
+pub const VERSION: String = "0.7.0";
 
 const SITE: String = "https://github.com/Mudiambat13/kinshasa";
 const DOCS: String = "https://mudiambat13.github.io/kinshasa/";

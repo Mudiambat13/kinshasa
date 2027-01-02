@@ -715,3 +715,37 @@ fn test_export_and_documents() -> Result<Unit, String> {
     db.forget_file(address)?;
     return Ok();
 }
+
+fn enters(app_: kinshasa::App, code: String) -> Bool {
+    let sent = kinshasa::form(app_, "/admin/login", { "name": "amani", "password": "a long password", "code": code });
+    return app_.answer(sent).status == 303;
+}
+
+fn test_two_factors() -> Result<Unit, String> {
+    let app_ = panel_of("factors");
+    assert(is_ok(kinshasa::create_user(app_, "amani", "a long password", true)));
+    let entered = app_.answer(kinshasa::form(app_, "/admin/login", { "name": "amani", "password": "a long password" }));
+    let cookie = split(entered.headers["Set-Cookie"], ";")[0];
+    var asked = kinshasa::request(app_, "GET", "/admin/two-factors");
+    asked.headers["cookie"] = cookie;
+    let shown = app_.answer(asked);
+    assert(shown.status == 200);
+    let key = substr(split(shown.body, "name=\"key\" value=\"")[1], 0, 32);
+    // 30 seconds before, so that the code of now is still free for the login
+    var turn = kinshasa::form(app_, "/admin/two-factors", {
+        "key": key,
+        "new_code": totp_code(key, now() - 30000)?,
+        "password": "a long password",
+    });
+    turn.headers["cookie"] = cookie;
+    assert(app_.answer(turn).headers["Location"] == "/admin/login");
+    // the old session has ended, and the password alone is not enough
+    assert(app_.answer(asked).status == 303 && app_.answer(asked).headers["Location"] == "/admin/login");
+    assert(!enters(app_, ""));
+    assert(!enters(app_, "abcdef"));
+    let code = totp_code(key, now())?;
+    assert(enters(app_, code));
+    // the same code does not serve twice
+    assert(!enters(app_, code));
+    return Ok();
+}

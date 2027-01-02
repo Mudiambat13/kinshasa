@@ -62,7 +62,7 @@ kinshasa::App::new("Mon site").get("/", accueil).start(8000);
 brique run --allow-fs --allow-net    # puis ouvrez http://127.0.0.1:8000
 ```
 
-Il faut BRIQUE 0.22.0 ou plus récent.
+Il faut BRIQUE 0.25.0 ou plus récent.
 
 ## Le panneau d'administration
 
@@ -268,6 +268,7 @@ Gardez à côté les dossiers `templates`, `static` et `data`.
 
 - `models::file("cv")` : un document privé (PDF, Word, Excel…), envoyé par le panneau.
 - Sous chaque liste du panneau : l'export CSV pour Excel.
+- Double authentification pour le panneau, au choix de chaque personne.
 - `.api("articles", ["nom", "prix"])` : ces champs, lisibles par **tout le monde** en JSON.
 
 Voir la [documentation](https://mudiambat13.github.io/kinshasa/fichiers/).
@@ -307,7 +308,6 @@ Fait pour vous :
 - Les images animées gardent leur taille, et celles
   envoyées avant la version 0.4.0 aussi.
 - Réduire une très grande photo prend 400 Mo de mémoire un instant.
-- Pas encore de double authentification.
 - Personne d'autre n'a encore relu la sécurité de ce framework.
 
 ## In English
@@ -329,7 +329,7 @@ Fait pour vous :
 [Documentation in English](https://mudiambat13.github.io/kinshasa/en/)
 
 The names in the code are in English; write `.in_english()` to have the panel and the
-messages in English too. It needs BRIQUE 0.22.0 or later. The guide above is in French, but
+messages in English too. It needs BRIQUE 0.25.0 or later. The guide above is in French, but
 its examples can be read without it.
 
 MIT license.
